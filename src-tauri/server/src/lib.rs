@@ -10,6 +10,7 @@ pub mod channel;
 pub mod commission_wizard;
 pub mod config;
 pub mod db;
+pub mod defence;
 pub mod cutout;
 pub mod depth;
 pub mod digest;

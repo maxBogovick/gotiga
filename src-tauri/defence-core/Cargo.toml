@@ -1,0 +1,18 @@
+[package]
+name = "defence-core"
+version = "0.1.0"
+edition = "2024"
+
+# Движок «Обороны работы» (TASKS-WORK-DEFENCE.md § 3.1). Правила те же, что у
+# battle-core: только `serde`, без базы, часов и `rand`. Время идёт шагами по
+# 1/30 секунды, числа только целые, случай — из зерна партии. Тот же код
+# собирается в WebAssembly для браузера (`../defence-wasm`) и будет обычным
+# Rust на сервере, когда сервер начнёт переигрывать волны (очередь 2).
+#
+# Workspace нет намеренно, как у battle-core: иначе каталог сборки сервера
+# переезжает.
+[dependencies]
+serde = { version = "1.0", features = ["derive", "rc"] }
+
+[dev-dependencies]
+serde_json = "1.0"

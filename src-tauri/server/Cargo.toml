@@ -12,6 +12,9 @@ edition = "2024"
 # whole value of the engine — that a match can be replayed and ten thousand of
 # them simulated — rests on it having no way to reach the outside world.
 battle-core = { path = "../battle-core" }
+# «Оборона работы»: тот же движок, что в браузере (WebAssembly), — сервер
+# переигрывает им записи нажатий волн.
+defence-core = { path = "../defence-core" }
 axum = { version = "0.7", features = ["multipart"] }
 tokio = { version = "1.0", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }

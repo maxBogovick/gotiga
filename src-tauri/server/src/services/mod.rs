@@ -17,6 +17,7 @@ use base64::Engine as _;
 use uuid::Uuid;
 
 mod ask;
+mod defence;
 mod digest;
 mod site_search;
 mod insights;
@@ -4847,6 +4848,11 @@ const CHANNEL_SINCE_KEY: &str = "telegram_channel_since";
 /// канал подключён давно, и без второго ключа первый проход после выкладки
 /// объявил бы всю полку карт разом.
 const CHANNEL_PLAY_SINCE_KEY: &str = "telegram_channel_since_play";
+/// Когда канал начал объявлять работы «Обороны работы». Отдельный ключ: режим
+/// включают позже, и первый проход после этого не должен объявить все
+/// отобранные работы разом. Ключ ставится, только когда режим включён и в нём
+/// есть работы.
+const CHANNEL_DEFENCE_SINCE_KEY: &str = "telegram_channel_since_defence";
 /// Сколько вещь стоит на людях, прежде чем выйти в канал. Работу часто
 /// показывают, а потом ещё минуту правят подпись и меняют фотографию; пост в
 /// канале так не поправишь.
@@ -5751,6 +5757,7 @@ impl AppService {
             // каналу, который был до неё.
             let cards = self.repo.channel_note_seen(code, "card", &ids("card"), true).await?;
             let etudes = self.repo.channel_note_seen(code, "etude", &ids("etude"), true).await?;
+            self.repo.channel_note_seen(code, "defence", &ids("defence"), true).await?;
             self.repo.upsert_setting(&since_key, &Utc::now().to_rfc3339()).await?;
             self.repo.upsert_setting(&play_key, &Utc::now().to_rfc3339()).await?;
             tracing::info!(
@@ -5773,7 +5780,19 @@ impl AppService {
             );
         }
 
-        for kind in ["work", "leaf", "card", "etude"] {
+        // Работы режима: тот же порядок, что у игры. Пока режим выключен, работ
+        // в `posts` нет и ключ не ставится: включат позже — тогда и отметится.
+        let defence_key = Self::channel_key(CHANNEL_DEFENCE_SINCE_KEY, lang);
+        if self.repo.get_setting(&defence_key).await?.is_none() && !ids("defence").is_empty() {
+            let n = self.repo.channel_note_seen(code, "defence", &ids("defence"), true).await?;
+            self.repo.upsert_setting(&defence_key, &Utc::now().to_rfc3339()).await?;
+            tracing::info!(
+                "Telegram channel {chat} ({code}): {n} works of the defence mode already on the \
+                 site are left unannounced; new ones go out from now on"
+            );
+        }
+
+        for kind in ["work", "leaf", "card", "etude", "defence"] {
             self.repo.channel_note_seen(code, kind, &ids(kind), false).await?;
         }
 
@@ -5859,7 +5878,7 @@ impl AppService {
     /// заметить, иначе ушла бы вторым постом через выдержку. Сбой одного
     /// канала другим не мешает; ответ называет исход каждого.
     pub async fn admin_channel_repost(&self, kind: &str, id: Uuid) -> Result<ChannelRepostResult> {
-        if !["work", "leaf", "card", "etude"].contains(&kind) {
+        if !["work", "leaf", "card", "etude", "defence"].contains(&kind) {
             return Err(AppError::BadRequest("Unknown kind of post".into()));
         }
         let Some(bot) = self.channel_bot() else {
@@ -5954,6 +5973,19 @@ impl AppService {
         let link_with = |lang: Lang, path: &str| format!("{base}{path}&src=telegram&lang={}", lang.code());
 
         let now = Utc::now();
+        // Работы, которые сейчас можно защищать: режим включён и автор отобрал
+        // работу. Выключен — пусто, и канал о режиме молчит.
+        let defence_ids: std::collections::HashSet<Uuid> = if self.get_defence_settings().await?.enabled {
+            self.repo
+                .list_defence_works()
+                .await?
+                .into_iter()
+                .filter(|w| w.enabled)
+                .map(|w| w.figurine_id)
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         let works = self
             .list_figurines(true, FigurineQuery::default())
             .await?
@@ -6001,7 +6033,7 @@ impl AppService {
                 out.get_mut(&lang).expect("язык канала").insert(
                     ("work".to_string(), id),
                     ChannelPost {
-                        title,
+                        title: title.clone(),
                         url: link(lang, &format!("/figurines/{handle}")),
                         image: image.clone(),
                         button: w.button,
@@ -6011,6 +6043,22 @@ impl AppService {
                         lead: lead.map(|(t, _)| t),
                     },
                 );
+                if defence_ids.contains(&id) {
+                    let d = words(lang, Sort::Defence);
+                    out.get_mut(&lang).expect("язык канала").insert(
+                        ("defence".to_string(), id),
+                        ChannelPost {
+                            title,
+                            lead: None,
+                            url: link_with(lang, &format!("/battles/defence?work={handle}")),
+                            image: image.clone(),
+                            button: d.button,
+                            label: d.label.to_string(),
+                            tag: d.tag,
+                            group: Sort::Defence.group(),
+                        },
+                    );
+                }
             }
         }
 

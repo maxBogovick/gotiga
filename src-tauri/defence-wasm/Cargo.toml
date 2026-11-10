@@ -1,0 +1,28 @@
+[package]
+name = "defence-wasm"
+version = "0.1.0"
+edition = "2024"
+
+# Обёртка `defence-core` для браузера. Сам движок остаётся с одной `serde`;
+# здесь добавлен только `serde_json`, чтобы отдавать состояние странице
+# строкой. wasm-bindgen не нужен: наружу торчат несколько функций с целыми
+# аргументами, а строки страница читает из памяти модуля сама
+# (`src/lib/defence/engine.ts`).
+#
+# Сборка: `npm run build:defence` (wasm32-unknown-unknown, release), файл
+# кладётся в `src/lib/defence/defence.wasm` и лежит в репозитории: образ
+# сайта собирается без Rust (Dockerfile.frontend).
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+defence-core = { path = "../defence-core" }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

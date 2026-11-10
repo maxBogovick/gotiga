@@ -254,6 +254,13 @@ pub fn router(service: AppService, config: Config, log_store: AdminLogStore) -> 
             .route("/battles/runs/:id/swap", post(handlers::swap_battle_run_card))
             .route("/battles/runs/:id/heal", post(handlers::heal_battle_run_card))
             .route("/battles/runs/:id/trophy", post(handlers::take_battle_run_trophy))
+            // «Оборона работы»: страница видна без имени, играть — с именем
+            // (гость тоже, пробой).
+            .route("/battles/defence", get(handlers::get_defence_home))
+            .route("/battles/defence/runs", post(handlers::start_defence_run))
+            .route("/battles/defence/runs/:id/command", post(handlers::defence_run_command))
+            .route("/battles/defence/runs/:id/wave", post(handlers::finish_defence_wave))
+            .route("/battles/defence/runs/:id/abandon", post(handlers::abandon_defence_run))
             .route("/battles/matches/:id", get(handlers::get_battle_match))
             .route(
                 "/battles/matches/:id/act",
@@ -932,6 +939,99 @@ pub fn router(service: AppService, config: Config, log_store: AdminLogStore) -> 
             .route(
                 "/admin/battles/route-probe/:id",
                 get(handlers::admin_read_battle_route_probe)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            // «Оборона работы»: рубильник и числа, работы, деревья карт, проба ботом.
+            .route(
+                "/admin/battles/defence/settings",
+                get(handlers::admin_get_defence_settings)
+                    .post(handlers::admin_save_defence_settings)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/works",
+                get(handlers::admin_list_defence_works)
+                    .post(handlers::admin_save_defence_work)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/trees",
+                get(handlers::admin_list_defence_trees)
+                    .post(handlers::admin_save_defence_tree)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/changes",
+                get(handlers::admin_defence_changes).route_layer(middleware::from_fn_with_state(
+                    config.clone(),
+                    auth_middleware,
+                )),
+            )
+            .route(
+                "/admin/battles/defence/waves/built-in",
+                get(handlers::admin_defence_built_in_waves)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            // Баланс: числа режима, история, наборы.
+            .route(
+                "/admin/battles/defence/balance",
+                get(handlers::admin_get_defence_balance)
+                    .put(handlers::admin_save_defence_balance)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/balance/history/:id",
+                get(handlers::admin_defence_balance_record)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/balance/rollback/:id",
+                post(handlers::admin_rollback_defence_balance)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/balance/presets",
+                post(handlers::admin_save_defence_balance_preset)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/balance/presets/:id",
+                axum::routing::delete(handlers::admin_delete_defence_balance_preset)
+                    .route_layer(middleware::from_fn_with_state(
+                        config.clone(),
+                        auth_middleware,
+                    )),
+            )
+            .route(
+                "/admin/battles/defence/probe",
+                post(handlers::admin_defence_probe)
                     .route_layer(middleware::from_fn_with_state(
                         config.clone(),
                         auth_middleware,

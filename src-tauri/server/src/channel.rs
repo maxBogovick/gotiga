@@ -105,6 +105,8 @@ pub enum Sort {
     EtudeSolo,
     /// Встреча со своей колодой.
     EtudeDeck,
+    /// Работа, которую можно защищать в «Обороне работы».
+    Defence,
 }
 
 /// К какому списку релизного поста относится вещь.
@@ -122,7 +124,7 @@ impl Sort {
         match self {
             Sort::Work => Group::Works,
             Sort::Tale | Sort::GuestStory => Group::Tales,
-            Sort::Card | Sort::EtudeSolo | Sort::EtudeDeck => Group::Game,
+            Sort::Card | Sort::EtudeSolo | Sort::EtudeDeck | Sort::Defence => Group::Game,
             _ => Group::Other,
         }
     }
@@ -270,6 +272,18 @@ pub fn words(lang: Lang, sort: Sort) -> Words {
             ],
             ["battle", "битва", "битва", "batalla", "schlacht", "battaglia"],
             ["Play", "Сыграть", "Зіграти", "Jugar", "Spielen", "Gioca"],
+        ),
+        Sort::Defence => (
+            [
+                "A work to defend in the game",
+                "Работа, которую можно защитить в игре",
+                "Робота, яку можна захистити в грі",
+                "Una obra para defender en el juego",
+                "Ein Werk zum Verteidigen im Spiel",
+                "Un'opera da difendere nel gioco",
+            ],
+            ["defence", "оборона", "оборона", "defensa", "verteidigung", "difesa"],
+            ["Defend", "Защитить", "Захистити", "Defender", "Verteidigen", "Difendi"],
         ),
     };
     Words {
@@ -795,6 +809,7 @@ mod tests {
                 Sort::Card,
                 Sort::EtudeSolo,
                 Sort::EtudeDeck,
+                Sort::Defence,
             ] {
                 let w = words(l, s);
                 assert!(!w.label.is_empty() && !w.tag.is_empty() && !w.button.is_empty(), "{l:?} {s:?}");

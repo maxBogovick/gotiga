@@ -1,0 +1,226 @@
+/* Общие стили экранов «Обороны работы»: правила, которые нужны сразу нескольким
+   файлам. Стили компонента не видны дочерним, поэтому общее лежит здесь и
+   действует под классом `.defence` (он на корневом элементе страницы). */
+
+.defence .link {
+  color: #6f3b24;
+  font: inherit;
+  font-size: 0.9rem;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.defence .quiet {
+  color: #6f3b24;
+  font-size: 0.9rem;
+}
+
+.defence .primary {
+  display: inline-block;
+  padding: 0.6rem 1.4rem;
+  background: #6f3b24;
+  color: #f8f1e7;
+  border: 0;
+  font-family: Georgia, 'Fraunces', serif;
+  font-size: 1rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.defence .primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.defence .primary:hover:not(:disabled) {
+  background: #c65f3c;
+}
+
+.defence .dust {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  font-size: 0.95rem;
+  white-space: nowrap;
+}
+
+.defence .dust strong {
+  font-variant-numeric: tabular-nums;
+}
+
+.defence .segs {
+  display: flex;
+  gap: 0.2rem;
+  align-items: center;
+  /* Бесконечные волны — до 30 полосок: сжимаются, а не ломают строку. */
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.defence .segs i {
+  display: block;
+  flex: 0 1 1.3rem;
+  min-width: 3px;
+  width: 1.3rem;
+  height: 0.5rem;
+  border-radius: 2px;
+  background: rgba(52, 37, 28, 0.18);
+}
+
+.defence .segs i.done {
+  background: #c65f3c;
+}
+
+.defence .segs i.boss {
+  box-shadow: inset 0 0 0 1.5px #6f3b24;
+}
+
+.defence .gain {
+  color: #5f8a3a;
+  margin: 0.3rem 0;
+}
+
+.defence .boss {
+  margin-left: 0.5rem;
+  font-size: 0.8rem;
+  color: #6f3b24;
+}
+
+.defence .boss {
+  color: #b0392b;
+  font-weight: 600;
+}
+
+.defence .danger {
+  margin: 0.8rem 0 0;
+}
+
+.defence .pick {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0.4rem;
+  background: none;
+  border: 2px solid transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  text-align: center;
+}
+
+.defence .pick:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.defence .face {
+  display: block;
+}
+
+.defence .taken {
+  font-size: 0.8rem;
+  color: #6f3b24;
+}
+
+.defence .repbar {
+  display: flex;
+  gap: 1.2rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.defence .repsquad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.defence .repsquad li {
+  display: flex;
+  gap: 0.6rem;
+  align-items: center;
+  min-width: 0;
+}
+
+.defence .repsquad li.down {
+  filter: grayscale(1);
+  opacity: 0.7;
+}
+
+.defence .rpic {
+  flex: none;
+  width: 4.2rem;
+  aspect-ratio: 1;
+  border: 1px solid #d8c6b1;
+  border-radius: 0.5rem;
+  background: #e4d6bf;
+  overflow: hidden;
+}
+
+.defence .rpic img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.defence .rinfo {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.defence .rinfo b {
+  font-size: 0.9rem;
+}
+
+.defence .pts {
+  margin-left: 0.4rem;
+  padding: 0 0.45rem;
+  border: 1px solid #c65f3c;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-style: normal;
+  color: #c65f3c;
+}
+
+.defence .hint {
+  margin: 0 0 0.6rem;
+  font-size: 0.85rem;
+  color: #6f3b24;
+}
+
+.defence .buy {
+  align-self: flex-start;
+  margin-top: auto;
+  padding: 0.35rem 1rem;
+  background: #6f3b24;
+  color: #f8f1e7;
+  border: 0;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background 0.18s;
+}
+
+.defence .buy:hover:not(:disabled) {
+  background: #c65f3c;
+}
+
+.defence .buy:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+

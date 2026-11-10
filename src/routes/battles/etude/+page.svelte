@@ -21,6 +21,7 @@
   import BattleScene from '$lib/components/BattleScene.svelte';
   import BattleDoor from '$lib/components/BattleDoor.svelte';
   import BattleModes from '$lib/components/BattleModes.svelte';
+  import BattleWindow from '$lib/components/BattleWindow.svelte';
   import BattleLineup from '$lib/components/BattleLineup.svelte';
   import EtudeMap, { type EtudeKind } from '$lib/components/EtudeMap.svelte';
   import EtudeRoad from '$lib/components/EtudeRoad.svelte';
@@ -247,8 +248,10 @@
   let world = $state<World | null>(null);
   /** Есть ли опубликованный маршрут забега: только тогда режим виден. */
   let runOpen = $state(false);
+  let defenceOpen = $state(false);
   onMount(() => {
     api.getBattleRoutes().then((r) => (runOpen = r.length > 0)).catch(() => {});
+    api.getDefenceHome().then((h) => (defenceOpen = h.enabled && h.works.length > 0)).catch(() => {});
     loadWorld()
       .then((w) => (world = w))
       .catch(() => {});
@@ -801,7 +804,7 @@
            высоту первого экрана. -->
       <BattleDoor>
         {#if ready && challenges.length}
-          <BattleModes current={mode} {runOpen} />
+          <BattleModes current={mode} {runOpen} {defenceOpen} />
         {/if}
         {#if !signedIn}
           <a class="sign" href={loginFrom()}
@@ -1011,27 +1014,14 @@
 </div>
 
 {#if leaving}
-  <div
-    class="veil"
-    role="presentation"
-    onclick={() => (leaving = false)}
-    transition:fade={{ duration: 200 }}
-  >
-    <!-- svelte-ignore a11y_click_events_have_key_events -->
-    <div
-      class="ask"
-      role="dialog"
-      aria-modal="true"
-      aria-label={$t('battleLeave')}
-      tabindex="-1"
-      onclick={(e) => e.stopPropagation()}
-    >
+  <div transition:fade={{ duration: 200 }}>
+    <BattleWindow size="sm" tone="dark" layer="fixed" label={$t('battleLeave')} onscrim={() => (leaving = false)}>
       <p class="ask-word">{$t('battleLeaveAsk')}</p>
       <p class="ask-doors">
         <button type="button" class="ask-keep" onclick={keepMatch}>{$t('battleLeaveKeep')}</button>
         <button type="button" class="ask-yield" onclick={giveField}>{$t('battleLeaveYield')}</button>
       </p>
-    </div>
+    </BattleWindow>
   </div>
 {/if}
 
@@ -1342,29 +1332,6 @@
     color: #f0c8b0;
   }
 
-  .veil {
-    position: fixed;
-    inset: 0;
-    z-index: 90;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 2rem;
-    background: rgba(8, 6, 5, 0.72);
-    backdrop-filter: blur(2px);
-  }
-
-  .ask {
-    max-width: 28rem;
-    padding: 1.6rem 1.7rem 1.4rem;
-    background: #1a1410;
-    border: 1px solid #8a7040;
-    outline: 1px solid #8a7040;
-    outline-offset: 4px;
-    transform: rotate(-1deg);
-    color: #e6dcc8;
-  }
-
   .ask-word {
     margin: 0;
     font-family: Georgia, 'Fraunces', serif;
@@ -1376,32 +1343,44 @@
   .ask-doors {
     display: flex;
     flex-wrap: wrap;
-    gap: 1rem 1.4rem;
-    margin: 1.1rem 0 0;
+    justify-content: center;
+    gap: 0.7rem;
+    margin: 1.3rem 0 0;
   }
 
   .ask-keep,
   .ask-yield {
-    padding: 0;
+    padding: 0.55rem 1.5rem;
     font: inherit;
-    font-size: 0.68rem;
-    letter-spacing: 0.16em;
+    font-size: 0.8rem;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
-    background: none;
-    border: 0;
+    border-radius: 999px;
     cursor: pointer;
+    transition:
+      background 0.18s,
+      color 0.18s,
+      border-color 0.18s;
   }
 
   .ask-keep {
-    color: #e8c96a;
+    background: #c65f3c;
+    border: 1px solid #c65f3c;
+    color: #fff6ec;
   }
 
   .ask-yield {
-    color: #a09070;
+    background: none;
+    border: 1px solid #8a7040;
+    color: #c9bda4;
   }
 
-  .ask-keep:hover,
+  .ask-keep:hover {
+    background: #d96d48;
+  }
+
   .ask-yield:hover {
-    color: #c65f3c;
+    border-color: #e8c96a;
+    color: #e8c96a;
   }
 </style>

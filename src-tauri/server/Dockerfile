@@ -27,6 +27,7 @@ ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
 FROM chef AS planner
 COPY server /app
 COPY battle-core /battle-core
+COPY defence-core /defence-core
 RUN cargo chef prepare --recipe-path recipe.json
 
 FROM chef AS builder
@@ -37,6 +38,9 @@ FROM chef AS builder
 # of the dependency layer: editing the engine must not recompile candle & co.
 COPY battle-core/Cargo.toml /battle-core/Cargo.toml
 RUN mkdir -p /battle-core/src && : > /battle-core/src/lib.rs
+# Движок «Обороны работы» — такой же путь и такая же заглушка.
+COPY defence-core/Cargo.toml /defence-core/Cargo.toml
+RUN mkdir -p /defence-core/src && : > /defence-core/src/lib.rs
 COPY --from=planner /app/recipe.json recipe.json
 # Build & cache dependencies only — this layer is reused until Cargo.toml/lock change.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -44,6 +48,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo chef cook --release --target x86_64-unknown-linux-gnu --recipe-path recipe.json
 # Now the app itself. target/ is a cache mount, so copy the binary out of it.
 COPY battle-core /battle-core
+COPY defence-core /defence-core
 COPY server .
 # COPY keeps the context's mtimes, which are older than the stub battle-core
 # cooked above — cargo compares mtimes and would happily link the empty stub
@@ -52,7 +57,7 @@ COPY server .
 # skeleton; battle-core is outside it.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
-    find /battle-core -type f -exec touch {} + \
+    find /battle-core /defence-core -type f -exec touch {} + \
     && cargo build --release --target x86_64-unknown-linux-gnu \
     && cp target/x86_64-unknown-linux-gnu/release/gotiga-server /gotiga-server \
     && x86_64-linux-gnu-strip /gotiga-server

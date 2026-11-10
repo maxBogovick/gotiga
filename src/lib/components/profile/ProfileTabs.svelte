@@ -13,7 +13,10 @@
    */
   import { page } from '$app/state';
   import { t } from '$lib/i18n';
+  import { onMount } from 'svelte';
   import { userDesk } from '$lib/stores/user-desk.svelte';
+  import { authStore } from '$lib/stores/auth.svelte';
+  import { loadDefenceWorks } from '$lib/world';
 
   interface Tab {
     href: string;
@@ -22,12 +25,22 @@
     unread?: number;
   }
 
+  // Раздел «Защищённые работы» есть, только пока включён режим «Оборона
+  // работы» и в нём есть работы: иначе вкладка вела бы в пустое место.
+  let defence = $state({ open: false, won: 0 });
+  onMount(() => {
+    loadDefenceWorks(authStore.token)
+      .then((d) => (defence = { open: d.enabled && d.works.length > 0, won: d.works.filter((w) => w.won || w.wonHard).length }))
+      .catch(() => {});
+  });
+
   let tabs = $derived<Tab[]>([
     { href: '/profile', label: $t('profileTabLatest'), count: 0 },
     { href: '/profile/dealings', label: $t('profileHubDealings'), count: userDesk.counts.deals },
     { href: '/profile/messages', label: $t('profileMessages'), count: userDesk.counts.threads, unread: userDesk.counts.unread },
     { href: '/profile/wishlist', label: $t('profileWishlist'), count: userDesk.counts.wishlist },
     { href: '/profile/watches', label: $t('profileWatches'), count: userDesk.counts.watches },
+    ...(defence.open ? [{ href: '/profile/defended', label: $t('profileDefended'), count: defence.won }] : []),
     { href: '/profile/account', label: $t('profileTabAccount'), count: 0 },
   ]);
 

@@ -9,6 +9,7 @@
 // местами страницы: на странице работы, байки и на главной блоки спрашивают
 // одно и то же, и четыре одинаковых запроса за полкой были бы лишними.
 import { api } from '$lib/api';
+import type { DefenceWork } from '$lib/defence/types';
 import type { BattleCard, BattleChallenge, BattleFrame, GazetteLeaf } from '$lib/types/api';
 
 export interface World {
@@ -86,3 +87,31 @@ export const cardHref = (card: BattleCard) => `/battles?card=${card.id}`;
 export const etudeHref = (etude: BattleChallenge) => `/battles/etude?play=${etude.id}`;
 export const workHref = (card: BattleCard) =>
   card.figurineSlug || card.figurineId ? `/figurines/${card.figurineSlug || card.figurineId}` : null;
+
+/** Работы «Обороны работы» и что из них защищено этим читателем. */
+export interface DefenceWorks {
+  enabled: boolean;
+  works: DefenceWork[];
+  /** Побитые вредители читателя: вид и число. */
+  bestiary: [string, number][];
+}
+
+const defenceKept = new Map<string, { at: number; read: Promise<DefenceWorks> }>();
+
+/** Работы режима: общий запрос на страницу работы и профиль, пять минут. Ключ —
+ *  вход читателя: у гостя «защищено» пусто. Режим выключен или сервер не
+ *  ответил — пустой список, блоки молчат. */
+export function loadDefenceWorks(token?: string | null): Promise<DefenceWorks> {
+  const key = token ?? '';
+  const kept = defenceKept.get(key);
+  if (kept && Date.now() - kept.at < KEEP_MS) return kept.read;
+  const read = api
+    .getDefenceHome(token)
+    .then((h) => ({ enabled: h.enabled, works: h.works, bestiary: h.bestiary ?? [] }))
+    .catch(() => ({ enabled: false, works: [], bestiary: [] }) as DefenceWorks);
+  defenceKept.set(key, { at: Date.now(), read });
+  return read;
+}
+
+/** Куда вести «Защитить»: страница режима с уже выбранной работой. */
+export const defenceHref = (figurineId: string) => `/battles/defence?work=${encodeURIComponent(figurineId)}`;

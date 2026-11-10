@@ -1,17 +1,20 @@
 <script lang="ts">
-  // Режимы игры одной полосой в строке двери боя: обучение, прохождение, забег.
-  // Стоит и на странице битв, и на странице забега, чтобы между режимами можно
-  // было переходить в одно нажатие.
+  // Режимы игры одной полосой в строке двери боя: обучение, прохождение, забег,
+  // «Оборона работы». Стоит на странице битв, забега и обороны, чтобы между
+  // режимами можно было переходить в одно нажатие.
   import { t } from '$lib/i18n';
 
   let {
     current,
     runOpen,
+    defenceOpen = false,
     base = '',
   }: {
-    current: 'training' | 'campaign' | 'run';
+    current: 'training' | 'campaign' | 'run' | 'defence';
     /** Есть ли опубликованный маршрут: без него пункта «Забег» нет. */
     runOpen: boolean;
+    /** Включена ли «Оборона работы» и есть ли в ней работа (§ 32). */
+    defenceOpen?: boolean;
     /** Куда вести режимы битв: на их странице пусто (тот же адрес, другой `?mode=`). */
     base?: string;
   } = $props();
@@ -35,6 +38,13 @@
   {#if runOpen}
     <a href="/battles/run" class:on={current === 'run'} aria-current={current === 'run' ? 'page' : undefined}
       >{$t('battlesRoomRun')}</a
+    >
+  {/if}
+  {#if defenceOpen}
+    <a
+      href="/battles/defence"
+      class:on={current === 'defence'}
+      aria-current={current === 'defence' ? 'page' : undefined}>{$t('defenceTitle')}</a
     >
   {/if}
 </nav>

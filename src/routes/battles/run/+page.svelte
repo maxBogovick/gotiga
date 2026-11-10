@@ -74,6 +74,8 @@
   // Гость боя: ключ лежит в браузере, как и на странице этюдов.
   const GUEST_KEY = 'gotiga_battle_guest';
   let guestToken = $state<string | null>(null);
+  /** Пункт «Оборона работы» в полосе режимов (§ 32). */
+  let defenceOpen = $state(false);
   const signedIn = $derived(authStore.isLoggedIn);
   const token = $derived(authStore.token ?? guestToken);
 
@@ -330,6 +332,7 @@
     const standId = new URLSearchParams(location.search).get('stand');
     if (standId) await installRunStand(standId);
     guestToken = authStore.token ? null : readGuest();
+    api.getDefenceHome().then((h) => (defenceOpen = h.enabled && h.works.length > 0)).catch(() => {});
     try {
       const [list, deck, gear, dressing, moving, kinds] = await Promise.all([
         api.getBattleRoutes(),
@@ -878,7 +881,7 @@
   {:else}
     <main class="sheet">
       <BattleDoor {me}>
-        <BattleModes current="run" runOpen={true} base="/battles/etude" />
+        <BattleModes current="run" runOpen={true} {defenceOpen} base="/battles/etude" />
       </BattleDoor>
       <h1>{$t('runTitle')}</h1>
 
@@ -1570,18 +1573,15 @@
     gap: 0.35rem;
     width: 100%;
     height: 100%;
-    padding: 1.6rem 1rem 1.1rem;
+    padding: 1.6rem 1rem 1.2rem;
     border: 1px solid #d8c6b1;
-    border-radius: 3px;
-    background: linear-gradient(180deg, #fcf7ee, #f4ead9);
+    border-radius: 1.1rem;
+    background: linear-gradient(165deg, rgba(255, 252, 246, 0.95), rgba(244, 234, 217, 0.9));
     color: #34251c;
     font: inherit;
     text-align: center;
     cursor: pointer;
-    box-shadow:
-      inset 0 0 0 4px #fcf7ee,
-      inset 0 0 0 5px #d8c6b1,
-      0 1px 0 rgba(52, 37, 28, 0.06);
+    box-shadow: 0 6px 18px -10px rgba(52, 37, 28, 0.35);
     transition:
       transform 180ms ease,
       box-shadow 180ms ease,
@@ -1592,9 +1592,8 @@
     transform: translateY(-5px);
     border-color: var(--tone);
     box-shadow:
-      inset 0 0 0 4px #fcf7ee,
-      inset 0 0 0 5px var(--tone),
-      0 14px 24px -12px rgba(52, 37, 28, 0.45);
+      0 0 0 1px var(--tone),
+      0 16px 28px -12px rgba(52, 37, 28, 0.45);
   }
   .prize:active:not(:disabled) {
     transform: translateY(-1px);
@@ -1619,8 +1618,8 @@
   }
   .prize-title {
     font-family: Fraunces, Georgia, serif;
-    font-size: 1.1rem;
-    font-weight: 600;
+    font-size: 1.2rem;
+    font-weight: 400;
     color: #34251c;
   }
   .prize-big {
@@ -2753,6 +2752,8 @@
   .reward h2 {
     margin: 0.2rem 0 0.8rem;
     font-size: 1.9rem;
+    font-weight: 400;
+    letter-spacing: -0.01em;
   }
   .reward .kicker {
     margin: 0;
@@ -2778,10 +2779,13 @@
     bottom: 0;
     width: min(27rem, 92vw);
     overflow-y: auto;
-    padding: 1rem 1.1rem 2rem;
-    background: #f8f1e7;
+    padding: 1.2rem 1.3rem 2rem;
+    background: linear-gradient(160deg, rgba(255, 251, 243, 0.98), rgba(244, 233, 216, 0.97));
     border-left: 1px solid #d8c6b1;
-    box-shadow: -14px 0 28px -16px rgba(52, 37, 28, 0.5);
+    border-radius: 1.5rem 0 0 1.5rem;
+    box-shadow:
+      -18px 0 40px -14px rgba(52, 37, 28, 0.5),
+      inset 1px 0 0 rgba(255, 255, 255, 0.9);
   }
   .panel h2 {
     margin: 0.2rem 0 0.5rem;
@@ -2858,7 +2862,7 @@
       max-height: 78dvh;
       border-left: 0;
       border-top: 1px solid #d8c6b1;
-      border-radius: 14px 14px 0 0;
+      border-radius: 1.5rem 1.5rem 0 0;
       box-shadow: 0 -14px 28px -16px rgba(52, 37, 28, 0.5);
     }
     .grab {

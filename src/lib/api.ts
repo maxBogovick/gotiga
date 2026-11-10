@@ -1,6 +1,23 @@
 // src/lib/api.ts
 import { formOutcome, reportApiFailure } from '$lib/analytics';
 import type {
+    AdminDefenceTree,
+    AdminDefenceWork,
+    BalanceNumbers,
+    BalancePreset,
+    BalanceSaveResult,
+    BalanceView,
+    DefenceCommand,
+    DefenceHome,
+    DefenceChange,
+    DefenceProbe,
+    DefenceRun,
+    DefenceSettings,
+    DefenceTree,
+    DefenceWaveLog,
+    Group,
+} from './defence/types';
+import type {
     FigurineListItem,
     MissingTranslations,
     SectionMissing,
@@ -532,7 +549,7 @@ export function resolveBackgroundSrcset(
     };
 }
 
-function webPublicUrl(url: unknown): string | null {
+export function webPublicUrl(url: unknown): string | null {
     if (typeof url !== 'string') return null;
     return resolveMediaUrl(url);
 }
@@ -4244,6 +4261,61 @@ export const api = {
         }
     },
 
+    // ── «Оборона работы» (§ 32) ──────────────────────────────────────────
+
+    /** Работы режима, свои карты и уровни, открытое печатью, незаконченная
+     *  партия. Без имени — работы и отряд гостя. Выключенный режим — пустой
+     *  список работ. */
+    async getDefenceHome(sessionToken?: string | null): Promise<DefenceHome> {
+        const home = await webFetch<DefenceHome>('/battles/defence', {
+            headers: sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {},
+        });
+        // Картинки лежат на складе сервера (`/static/…`): браузеру нужен адрес.
+        const images = Object.fromEntries(
+            Object.entries(home.images).map(([k, v]) => [k, v ? (webPublicUrl(v) ?? v) : v]),
+        );
+        return { ...home, images };
+    },
+
+    /** Начать партию — или вернуть незаконченную. */
+    async startDefenceRun(
+        sessionToken: string,
+        figurineId: string,
+        cardIds: string[],
+        hard: boolean,
+        squadSize = 3,
+        endless = false,
+        condition: string | null = null,
+    ): Promise<DefenceRun> {
+        return runCall(sessionToken, '/battles/defence/runs', { figurineId, cardIds, hard, squadSize, endless, condition });
+    },
+
+    /** Команда между волнами; замена помощника — номером карты. */
+    async defenceCommand(
+        sessionToken: string,
+        runId: string,
+        command: DefenceCommand | null,
+        replace: { slot: number; cardId: string } | null = null,
+    ): Promise<DefenceRun> {
+        return runCall(sessionToken, `/battles/defence/runs/${runId}/command`, { command, replace });
+    },
+
+    /** Конец волны: запись нажатий; сервер переигрывает её сам. */
+    async finishDefenceWave(
+        sessionToken: string,
+        runId: string,
+        wave: number,
+        log: DefenceWaveLog,
+        browser: { workHp: number; tick: number; won: boolean },
+    ): Promise<DefenceRun> {
+        // Номер волны: повтор уже записанной волны сервер не переигрывает.
+        return runCall(sessionToken, `/battles/defence/runs/${runId}/wave`, { wave, log, browser });
+    },
+
+    async abandonDefenceRun(sessionToken: string, runId: string): Promise<DefenceRun> {
+        return runCall(sessionToken, `/battles/defence/runs/${runId}/abandon`, {});
+    },
+
     /** Незаконченный забег человека; null — его нет. */
     async getCurrentBattleRun(sessionToken: string): Promise<BattleRun | null> {
         return webFetch('/battles/runs/current', {
@@ -4812,6 +4884,110 @@ export const api = {
 
     async adminReadRouteProbe(id: string): Promise<RouteProbeState> {
         return webFetch(`/admin/battles/route-probe/${id}`, { headers: authHeaders() });
+    },
+
+    // ── «Оборона работы»: админка (§ 32) ─────────────────────────────────
+
+    async adminGetDefenceSettings(): Promise<DefenceSettings> {
+        return webFetch('/admin/battles/defence/settings', { headers: authHeaders() });
+    },
+
+    async adminSaveDefenceSettings(settings: DefenceSettings): Promise<DefenceSettings> {
+        return webFetch('/admin/battles/defence/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify(settings),
+        });
+    },
+
+    async adminListDefenceWorks(): Promise<AdminDefenceWork[]> {
+        return webFetch('/admin/battles/defence/works', { headers: authHeaders() });
+    },
+
+    async adminSaveDefenceWork(work: {
+        figurineId: string;
+        enabled: boolean;
+        health: number;
+        armor: number;
+        material: string;
+    }): Promise<AdminDefenceWork[]> {
+        return webFetch('/admin/battles/defence/works', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify(work),
+        });
+    },
+
+    async adminListDefenceTrees(): Promise<AdminDefenceTree[]> {
+        return webFetch('/admin/battles/defence/trees', { headers: authHeaders() });
+    },
+
+    /** `tree` null — вернуть черновик движка. */
+    async adminSaveDefenceTree(cardId: string, tree: DefenceTree | null): Promise<AdminDefenceTree[]> {
+        return webFetch('/admin/battles/defence/trees', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({ cardId, tree }),
+        });
+    },
+
+    /** Проба ботом: средний отряд проходит волны без человека по зёрнам. */
+    async adminDefenceProbe(req: { figurineId?: string; hard: boolean; level: number; seeds: number; squadSize?: number; balance?: BalanceNumbers; waves?: Group[][] }): Promise<DefenceProbe> {
+        return webFetch('/admin/battles/defence/probe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify(req),
+        });
+    },
+
+    /** Журнал правок «Обороны работы»: последние 200, новые первыми. */
+    async adminDefenceChanges(): Promise<DefenceChange[]> {
+        return webFetch('/admin/battles/defence/changes', { headers: authHeaders() });
+    },
+
+    /** Волны движка: с них начинает редактор волн, когда своих нет. */
+    async adminDefenceBuiltInWaves(): Promise<Group[][]> {
+        return webFetch('/admin/battles/defence/waves/built-in', { headers: authHeaders() });
+    },
+
+    /** Баланс: числа режима, описания чисел, история и наборы. */
+    async adminGetDefenceBalance(): Promise<BalanceView> {
+        return webFetch('/admin/battles/defence/balance', { headers: authHeaders() });
+    },
+
+    async adminSaveDefenceBalance(balance: BalanceNumbers, note: string): Promise<BalanceSaveResult> {
+        return webFetch('/admin/battles/defence/balance', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({ balance, note }),
+        });
+    },
+
+    /** Числа записи истории: для загрузки в форму и сравнения. */
+    async adminDefenceBalanceRecord(id: number): Promise<BalanceNumbers> {
+        return webFetch(`/admin/battles/defence/balance/history/${id}`, { headers: authHeaders() });
+    },
+
+    async adminRollbackDefenceBalance(id: number): Promise<BalanceSaveResult> {
+        return webFetch(`/admin/battles/defence/balance/rollback/${id}`, {
+            method: 'POST',
+            headers: authHeaders(),
+        });
+    },
+
+    async adminSaveDefenceBalancePreset(name: string, balance: BalanceNumbers): Promise<BalancePreset[]> {
+        return webFetch('/admin/battles/defence/balance/presets', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({ name, balance }),
+        });
+    },
+
+    async adminDeleteDefenceBalancePreset(id: string): Promise<BalancePreset[]> {
+        return webFetch(`/admin/battles/defence/balance/presets/${id}`, {
+            method: 'DELETE',
+            headers: authHeaders(),
+        });
     },
 
     async adminGetRunSettings(): Promise<RunSettings> {

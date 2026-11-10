@@ -120,6 +120,7 @@
   import BattleErrandsPanel from "$lib/components/admin/BattleErrandsPanel.svelte";
   import BattleRoutesPanel from "$lib/components/admin/BattleRoutesPanel.svelte";
   import RunStandPanel from "$lib/components/admin/RunStandPanel.svelte";
+  import DefencePanel from "$lib/components/admin/DefencePanel.svelte";
   import BattleMotionsPanel from "$lib/components/admin/BattleMotionsPanel.svelte";
   import BattleMotionWear from "$lib/components/admin/BattleMotionWear.svelte";
   import BattleRaceCards from "$lib/components/admin/BattleRaceCards.svelte";
@@ -192,6 +193,7 @@
     | "errands"
     | "routes"
     | "stand"
+    | "defence"
   >("cards");
   let cards = $state<BattleCardDto[]>([]);
   let frames = $state<BattleFrame[]>(DEFAULT_FRAMES.map(completeSlices));
@@ -3317,6 +3319,12 @@
           : ''}">{$t("adminBattlesStand")}</button
       >
       <button
+        onclick={() => (view = "defence")}
+        class="px-3 py-1 {view === 'defence'
+          ? 'bg-[#34251c] text-[#f8f1e7]'
+          : ''}">{$t("defenceTitle")}</button
+      >
+      <button
         onclick={() => (view = "errands")}
         class="px-3 py-1 {view === 'errands'
           ? 'bg-[#34251c] text-[#f8f1e7]'
@@ -5028,9 +5036,17 @@
       </div>
     </div>
   {:else if view === "routes"}
-    <BattleRoutesPanel {flash} />
+    <div class="flex-1 min-h-0 overflow-y-auto p-6">
+      <BattleRoutesPanel {flash} />
+    </div>
   {:else if view === "stand"}
-    <RunStandPanel />
+    <div class="flex-1 min-h-0 overflow-y-auto p-6">
+      <RunStandPanel />
+    </div>
+  {:else if view === "defence"}
+    <div class="flex-1 min-h-0 overflow-y-auto p-6">
+      <DefencePanel {flash} />
+    </div>
   {:else if view === "errands"}
     <!-- Стол поручений живёт отдельным файлом: эта панель и без него на пять
          тысяч строк, а справочник поручений ничего из неё не переиспользует. -->

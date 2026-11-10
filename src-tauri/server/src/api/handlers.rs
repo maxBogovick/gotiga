@@ -7809,3 +7809,156 @@ pub async fn admin_release_dismiss(
 ) -> Result<Json<crate::models::AdminChannelOverview>> {
     Ok(Json(service.admin_release_dismiss(&id).await?))
 }
+
+// ── «Оборона работы» (TASKS-WORK-DEFENCE.md, § 32) ──────────────────────────
+
+/// Всё для страницы режима. Без имени — работы и отряд гостя.
+pub async fn get_defence_home(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+) -> Result<Json<crate::defence::DefenceHomeDto>> {
+    let user_id = match bearer_token(&headers) {
+        Some(token) => service.get_player_from_session(token).await.ok().map(|u| u.id),
+        None => None,
+    };
+    Ok(Json(service.defence_home(user_id).await?))
+}
+
+/// Начать партию или вернуть незаконченную.
+pub async fn start_defence_run(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Json(body): Json<crate::defence::StartDefenceRequest>,
+) -> Result<(StatusCode, Json<crate::defence::DefenceRunDto>)> {
+    let user = current_player(&service, &headers).await?;
+    Ok((StatusCode::CREATED, Json(service.start_defence_run(user.id, body).await?)))
+}
+
+/// Команда между волнами.
+pub async fn defence_run_command(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::defence::DefenceCommandRequest>,
+) -> Result<Json<crate::defence::DefenceRunDto>> {
+    let user = current_player(&service, &headers).await?;
+    Ok(Json(service.defence_command(user.id, id, body).await?))
+}
+
+/// Конец волны: запись нажатий, сервер переигрывает её сам.
+pub async fn finish_defence_wave(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::defence::WaveRequest>,
+) -> Result<Json<crate::defence::DefenceRunDto>> {
+    let user = current_player(&service, &headers).await?;
+    Ok(Json(service.defence_wave(user.id, id, body).await?))
+}
+
+pub async fn abandon_defence_run(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::defence::DefenceRunDto>> {
+    let user = current_player(&service, &headers).await?;
+    Ok(Json(service.abandon_defence_run(user.id, id).await?))
+}
+
+pub async fn admin_get_defence_settings(
+    State(service): State<AppService>,
+) -> Result<Json<crate::defence::DefenceSettings>> {
+    Ok(Json(service.get_defence_settings().await?))
+}
+
+pub async fn admin_save_defence_settings(
+    State(service): State<AppService>,
+    Json(body): Json<crate::defence::DefenceSettings>,
+) -> Result<Json<crate::defence::DefenceSettings>> {
+    Ok(Json(service.save_defence_settings(body).await?))
+}
+
+pub async fn admin_list_defence_works(
+    State(service): State<AppService>,
+) -> Result<Json<Vec<crate::defence::AdminDefenceWork>>> {
+    Ok(Json(service.admin_defence_works().await?))
+}
+
+pub async fn admin_save_defence_work(
+    State(service): State<AppService>,
+    Json(body): Json<crate::defence::SaveDefenceWork>,
+) -> Result<Json<Vec<crate::defence::AdminDefenceWork>>> {
+    Ok(Json(service.admin_save_defence_work(body).await?))
+}
+
+pub async fn admin_list_defence_trees(
+    State(service): State<AppService>,
+) -> Result<Json<Vec<crate::defence::AdminDefenceTree>>> {
+    Ok(Json(service.admin_defence_trees().await?))
+}
+
+pub async fn admin_save_defence_tree(
+    State(service): State<AppService>,
+    Json(body): Json<crate::defence::SaveDefenceTree>,
+) -> Result<Json<Vec<crate::defence::AdminDefenceTree>>> {
+    Ok(Json(service.admin_save_defence_tree(body).await?))
+}
+
+pub async fn admin_defence_changes(
+    State(service): State<AppService>,
+) -> Result<Json<Vec<crate::defence::DefenceChangeDto>>> {
+    Ok(Json(service.admin_defence_changes(200).await?))
+}
+
+pub async fn admin_defence_probe(
+    State(service): State<AppService>,
+    Json(body): Json<crate::defence::DefenceProbeRequest>,
+) -> Result<Json<crate::defence::DefenceProbeDto>> {
+    Ok(Json(service.admin_defence_probe(body).await?))
+}
+
+pub async fn admin_get_defence_balance(
+    State(service): State<AppService>,
+) -> Result<Json<crate::defence::BalanceView>> {
+    Ok(Json(service.admin_defence_balance().await?))
+}
+
+pub async fn admin_save_defence_balance(
+    State(service): State<AppService>,
+    Json(body): Json<crate::defence::SaveBalanceRequest>,
+) -> Result<Json<crate::defence::SaveBalanceResult>> {
+    Ok(Json(service.admin_save_defence_balance(body).await?))
+}
+
+pub async fn admin_defence_balance_record(
+    State(service): State<AppService>,
+    Path(id): Path<i64>,
+) -> Result<Json<defence_core::balance::Balance>> {
+    Ok(Json(service.admin_defence_balance_record(id).await?))
+}
+
+pub async fn admin_rollback_defence_balance(
+    State(service): State<AppService>,
+    Path(id): Path<i64>,
+) -> Result<Json<crate::defence::SaveBalanceResult>> {
+    Ok(Json(service.admin_rollback_defence_balance(id).await?))
+}
+
+pub async fn admin_save_defence_balance_preset(
+    State(service): State<AppService>,
+    Json(body): Json<crate::defence::SaveBalancePreset>,
+) -> Result<Json<Vec<crate::defence::BalancePresetDto>>> {
+    Ok(Json(service.admin_save_defence_balance_preset(body).await?))
+}
+
+pub async fn admin_delete_defence_balance_preset(
+    State(service): State<AppService>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<Vec<crate::defence::BalancePresetDto>>> {
+    Ok(Json(service.admin_delete_defence_balance_preset(id).await?))
+}
+
+/// Волны движка: редактор админки начинает с них, когда своих нет.
+pub async fn admin_defence_built_in_waves() -> Json<Vec<Vec<defence_core::waves::Group>>> {
+    Json(defence_core::waves::built_in())
+}
