@@ -21,7 +21,7 @@ pub fn squad(variant: u64, size: usize, level: u8) -> Vec<Member> {
     for (c, step) in cards.iter_mut().zip([1, 3, 6]) {
         c.step = step;
     }
-    cards.into_iter().take(size).map(|stats| Member { stats, level, tree: None, finishes: None, pool: false }).collect()
+    cards.into_iter().take(size).map(|stats| Member { stats, level, ..Default::default() }).collect()
 }
 
 pub fn setup(seed: u64, size: usize, level: u8, hard: bool) -> Setup {
@@ -43,8 +43,8 @@ pub fn setup(seed: u64, size: usize, level: u8, hard: bool) -> Setup {
     }
 }
 
-/// То же, что `setup`, но у всех карт дерево версии 2 и у каждой своя раса.
-pub fn setup_v2(seed: u64, size: usize, level: u8, hard: bool) -> Setup {
+/// То же, что `setup`, но у каждой карты своя раса.
+pub fn setup_races(seed: u64, size: usize, level: u8, hard: bool) -> Setup {
     let mut s = setup(seed, size, level, hard);
     let races = ["people", "gnomes", "witches", "mages", "undead", "water"];
     // Каждый третий отряд — с двумя картами одной расы, чтобы сработал и этот бонус.
@@ -52,16 +52,6 @@ pub fn setup_v2(seed: u64, size: usize, level: u8, hard: bool) -> Setup {
     let pick = if seed % 3 == 0 { [at(0), at(0), at(3)] } else { [at(0), at(2), at(4)] };
     for (i, m) in s.squad.iter_mut().enumerate() {
         m.stats.race = pick[i % 3].clone();
-        *m = Member::v2(m.stats.clone(), level);
-    }
-    s
-}
-
-/// То же, что `setup_v2`, но у всех карт улучшения версии 3 (пул).
-pub fn setup_v3(seed: u64, size: usize, level: u8, hard: bool) -> Setup {
-    let mut s = setup_v2(seed, size, level, hard);
-    for m in s.squad.iter_mut() {
-        *m = Member::v3(m.stats.clone(), level);
     }
     s
 }
@@ -83,6 +73,7 @@ pub fn digest_state(s: &State) -> u64 {
         o.remove("balance");
         o.remove("stats");
         o.remove("workBase");
+        o.remove("trace");
         for key in ["pests", "spawns"] {
             if let Some(list) = o.get_mut(key).and_then(|x| x.as_array_mut()) {
                 for item in list {
@@ -152,7 +143,7 @@ pub fn bot_digest(setup: &Setup) -> u64 {
 }
 
 /// Случайный, но повторяемый игрок: нажимает всё подряд, в том числе способности,
-/// и между волнами покупает, ставит земли и берёт дерево.
+/// и между волнами покупает, ставит земли и берёт улучшения.
 pub fn fuzz_digest(setup: &Setup) -> u64 {
     let mut rng = setup.seed.wrapping_mul(7919).wrapping_add(13);
     let mut s = new_game(setup);
@@ -177,8 +168,17 @@ pub fn fuzz_digest(setup: &Setup) -> u64 {
                 for _ in 0..3 {
                     let n = s.squad.len().max(1) as u64;
                     let slot = (rng::next(&mut rng) % n) as u8;
-                    s = run(s, Command::Upgrade { slot, branch: (rng::next(&mut rng) % 3) as u8 });
-                    s = run(s, Command::Boost { slot });
+                    s = run(s, Command::Pick { slot, index: (rng::next(&mut rng) % 3) as u8 });
+                    let open = upgrades_open(&s, slot as usize);
+                    if !open.is_empty() {
+                        let up = open[(rng::next(&mut rng) % open.len() as u64) as usize];
+                        s = run(s, Command::Take { slot, up });
+                        s = run(s, Command::Free { slot, up });
+                    }
+                    if rng::next(&mut rng) % 4 == 0 {
+                        s = run(s, Command::MoreUpgrades { slot });
+                        s = run(s, Command::Retake { slot });
+                    }
                 }
                 let kinds = [LandKind::Tape, LandKind::Lamp, LandKind::Salt, LandKind::Screen, LandKind::Mousetrap, LandKind::Rug];
                 for _ in 0..3 {
@@ -189,7 +189,7 @@ pub fn fuzz_digest(setup: &Setup) -> u64 {
                 s = run(s, Command::Repair);
                 s = run(s, Command::Heal);
                 if rng::next(&mut rng) % 3 == 0 && s.squad.len() > 1 {
-                    s = run(s, Command::Replace { slot: 1, card: Member { stats: card(5, 6, 1, 2, "heal"), level: 1, tree: None, finishes: None, pool: false } });
+                    s = run(s, Command::Replace { slot: 1, card: Member { stats: card(5, 6, 1, 2, "heal"), level: 1, ..Default::default() } });
                 }
                 for _ in 0..4 {
                     s = run(s, Command::Buy { index: (rng::next(&mut rng) % 4) as u8 });

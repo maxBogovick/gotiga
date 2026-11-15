@@ -11,6 +11,10 @@ pub struct Config {
     pub rust_log: String,
     pub admin_login: String,
     pub admin_password: String,
+    /// Локальная разработка: вход в админку без имени и пароля. Включается
+    /// только `DEV_ADMIN_NO_LOGIN=1` и только при `PUBLIC_URL` на этот же
+    /// компьютер; на рабочем сервере всегда `false`.
+    pub dev_open_admin: bool,
     /// Origins allowed to call the API via CORS. Defaults to `public_url`.
     pub cors_allowed_origins: Vec<String>,
     pub telegram_bot_token: Option<String>,
@@ -142,6 +146,8 @@ impl Config {
             _ => panic!("ANALYTICS_HASH_SECRET must be set outside local development"),
         };
 
+        let dev_open_admin = dotenvy::var("DEV_ADMIN_NO_LOGIN").is_ok_and(|v| v.trim() == "1")
+            && is_strict_loopback_url(&public_url);
         let config = Self {
             database_url: dotenvy::var("DATABASE_URL").expect("DATABASE_URL must be set"),
             host: dotenvy::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string()),
@@ -155,6 +161,7 @@ impl Config {
             rust_log: dotenvy::var("RUST_LOG").unwrap_or_else(|_| "info,sqlx=warn".into()),
             admin_login: dotenvy::var("ADMIN_LOGIN").unwrap_or_else(|_| "admin".to_string()),
             admin_password: dotenvy::var("ADMIN_PASSWORD").expect("ADMIN_PASSWORD must be set"),
+            dev_open_admin,
             cors_allowed_origins,
             telegram_bot_token: dotenvy::var("TELEGRAM_BOT_TOKEN").ok(),
             telegram_chat_id: dotenvy::var("TELEGRAM_CHAT_ID").ok(),
@@ -346,6 +353,14 @@ impl Config {
 /// «не задано», а не «задано пустым».
 fn env_nonempty(name: &str) -> Option<String> {
     dotenvy::var(name).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Строже `is_local_public_url`: адрес начинается именно с локального хоста
+/// (а не просто содержит слово), иначе `localhost.example.com` открыл бы админку.
+fn is_strict_loopback_url(url: &str) -> bool {
+    ["http://localhost", "http://127.0.0.1", "http://[::1]"].iter().any(|p| {
+        url.strip_prefix(p).is_some_and(|rest| rest.is_empty() || rest.starts_with(':') || rest.starts_with('/'))
+    })
 }
 
 fn is_local_public_url(public_url: &str) -> bool {

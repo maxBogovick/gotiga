@@ -643,6 +643,23 @@
         activeTab = seed.kind === 'tale' ? 'tales' : 'gazette';
     }
 
+    // Локальная разработка: сервер с DEV_ADMIN_NO_LOGIN=1 отдаёт ключ без пароля.
+    // Только в `vite dev` и только на этом компьютере; на рабочем сайте не вызывается.
+    async function devAutoLogin() {
+        try {
+            const token = await api.adminLogin('', '');
+            sessionStorage.setItem('gotiga_api_key', token);
+            sessionStorage.setItem('gotiga_admin', '1');
+            isAuthenticated = true;
+            setOwnerBrowser(true);
+            await loadFigurines();
+            await loadShowingRooms();
+            void adminReadiness.load();
+        } catch {
+            /* сервер без флага: остаётся обычный вход */
+        }
+    }
+
     onMount(() => {
         // Check session
         const session = sessionStorage.getItem('gotiga_admin');
@@ -660,6 +677,8 @@
             api.adminStudioWaiting()
                 .then((w) => (studioWaitingCount = w.admissions + w.queue + w.reports))
                 .catch(() => {});
+        } else if (import.meta.env.DEV && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) {
+            void devAutoLogin();
         }
         // Restore sidebar collapsed state
         sidebarCollapsed = localStorage.getItem('gotiga_admin_sidebar_collapsed') === '1';

@@ -35,13 +35,18 @@ fn pest(id: u32, kind: PestKind, x: i32, y: i32) -> Pest {
         cooldown: 0,
         target: Target::Fighter(0),
         slow_left: 0,
-        brittle: false,
+        deep: 0,
         wx: 0,
         wy: 0,
         blocked: 0,
         drip: 90,
         life: 0,
         speed: 100,
+        variant: 0,
+        windup: 0,
+        loot: 0,
+        kx: 0,
+        ky: 0,
     }
 }
 
@@ -129,8 +134,8 @@ fn hard_multipliers_are_baked_into_the_numbers() {
     b.set("hard.beamRatePercent", 200);
     let normal = new_game(&Setup { balance: b.clone(), ..setup(1, 3, 1, false) });
     let hard = new_game(&Setup { balance: b, ..setup(1, 3, 1, true) });
-    assert_eq!(normal.balance.pests.mouse_speed, 120);
-    assert_eq!(hard.balance.pests.mouse_speed, 240);
+    assert_eq!(normal.balance.pests.mouse_speed, 95);
+    assert_eq!(hard.balance.pests.mouse_speed, 190);
     assert_eq!(hard.balance.economy.heal_price, normal.balance.economy.heal_price * 3 / 2);
     assert_eq!(hard.balance.boss.period_1, normal.balance.boss.period_1 / 2);
 }
@@ -149,7 +154,7 @@ fn hard_group_size_and_health_follow_the_numbers() {
 
 fn scaled_hp_of(s: &State, kind: PestKind) -> i32 {
     let mut s = quiet(s.clone());
-    s.spawns.push(Spawn { at: 1, kind, side: Side::Top, speed: 100 });
+    s.spawns.push(Spawn::edge(1, kind, Side::Top, 100));
     let s = step(s, &Input::default()).0;
     s.pests[0].hp
 }
@@ -198,14 +203,14 @@ fn rug_armor_reads_the_number() {
         b.set("pests.mouseHit", 20);
         let mut s = new_game(&Setup { balance: b, unlocked_lands: vec![LandKind::Rug], ..setup(1, 3, 1, false) });
         s.land_picks = 1;
-        let (hx, hy) = home(0);
-        let (cx, cy) = ground::cell_of(hx, hy);
+        let (hx, hy) = home(defence_core::Room::default(), 0);
+        let (cx, cy) = ground::cell_of(defence_core::Room::default(), hx, hy);
         s = command(s, &Command::Place { land: LandKind::Rug, cx: cx as u8, cy: cy as u8 }).unwrap().0;
         s = quiet(s);
         s.squad[0].armor = 0;
-        let (hx, hy) = home(0);
+        let (hx, hy) = home(defence_core::Room::default(), 0);
         s.pests.push(pest(70, PestKind::Mouse, hx + 300, hy));
-        for _ in 0..3 {
+        for _ in 0..(3 + WINDUP_STEPS) {
             let (next, ev) = step(s, &Input::default());
             s = next;
             for e in ev {
@@ -218,6 +223,23 @@ fn rug_armor_reads_the_number() {
     };
     assert_eq!(hit_taken(0), 20);
     assert_eq!(hit_taken(5), 15);
+}
+
+#[test]
+fn salt_reach_reads_the_number() {
+    // Соль на клетке (6, 3) стоит рядом с работой: огонь гаснет, пока число её
+    // дальности достаёт до работы, и не гаснет, когда его уменьшили.
+    let put_out = |reach: i32| {
+        let mut b = with("boss.saltReach", reach);
+        b.set("boss.quenchSteps", 100_000);
+        let s = new_game(&Setup { balance: b, unlocked_lands: vec![LandKind::Salt], ..setup(3, 3, 1, false) });
+        let s = command(s, &Command::Place { land: LandKind::Salt, cx: 6, cy: 3 }).unwrap().0;
+        let mut s = quiet(s);
+        s.work.fire = 2;
+        step(s, &Input::default()).0.work.fire == 0
+    };
+    assert!(put_out(2500));
+    assert!(!put_out(0));
 }
 
 #[test]
@@ -248,4 +270,25 @@ fn dump_fields() {
     println!("FIELDS_JSON{}", serde_json::to_string(&Balance::fields()).unwrap());
     println!("BALANCE_JSON{}", serde_json::to_string(&Balance::default()).unwrap());
     println!("WAVES_JSON{}", serde_json::to_string(&waves::built_in()).unwrap());
+}
+
+#[test]
+fn quench_aim_reads_the_number() {
+    // Мышь в двух клетках от центра работы: гасит огонь, только если число допуска это позволяет.
+    let fire_after = |aim: i32| {
+        let mut b = with("boss.quenchAim", aim);
+        b.set("boss.quenchReach", 5000);
+        let s = new_game(&Setup { balance: b, ..setup(3, 3, 1, false) });
+        let mut s = begin_wave(s).0;
+        s.pests.clear();
+        s.spawns = vec![Spawn::edge(99_999, PestKind::Mouse, Side::Top, 100)];
+        s.work.fire = 2;
+        let steps = s.balance.boss.quench_steps as usize * 2 + 5;
+        for _ in 0..steps {
+            s = step(s, &Input { aim_x: CENTER_X + 2000, aim_y: CENTER_Y, ..Default::default() }).0;
+        }
+        s.work.fire
+    };
+    assert_eq!(fire_after(3000), 0);
+    assert!(fire_after(0) > 0);
 }

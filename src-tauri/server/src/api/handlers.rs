@@ -1090,6 +1090,15 @@ pub async fn admin_login(
     headers: HeaderMap,
     Json(creds): Json<LoginRequest>,
 ) -> Result<Json<serde_json::Value>> {
+    if config.dev_open_admin {
+        tracing::warn!(
+            target: "gotiga_server::auth",
+            event = "admin_login",
+            outcome = "ok_dev_open",
+            "admin login without credentials (DEV_ADMIN_NO_LOGIN, local only)"
+        );
+        return Ok(Json(serde_json::json!({ "token": config.admin_api_key })));
+    }
     // Десять попыток за четверть часа с адреса: перебор пароля иначе ничем не
     // ограничен, а в ответ на удачную попытку уходит бессрочный ключ.
     service
@@ -7873,9 +7882,57 @@ pub async fn admin_get_defence_settings(
 
 pub async fn admin_save_defence_settings(
     State(service): State<AppService>,
+    State(config): State<Config>,
     Json(body): Json<crate::defence::DefenceSettings>,
 ) -> Result<Json<crate::defence::DefenceSettings>> {
-    Ok(Json(service.save_defence_settings(body).await?))
+    let before = service.get_defence_settings().await?;
+    let saved = service.save_defence_settings(body).await?;
+    // Звуки, которых в пресетах больше нет, удаляются с диска.
+    let kept: std::collections::HashSet<&str> = saved.fx_presets.iter().flat_map(|p| [p.sound.shot.as_str(), p.sound.hit.as_str()]).collect();
+    for p in &before.fx_presets {
+        for url in [p.sound.shot.as_str(), p.sound.hit.as_str()] {
+            let Some(name) = url.strip_prefix("/static/audio/defence/") else { continue };
+            if kept.contains(url) || name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
+                continue;
+            }
+            let _ = fs::remove_file(std::path::Path::new(&config.upload_dir).join("audio/defence").join(name)).await;
+        }
+    }
+    Ok(Json(saved))
+}
+
+/// Звук для пресета «Эффектов ударов»: mp3, ogg или wav, до 400 КБ.
+pub async fn admin_upload_defence_sound(
+    State(config): State<Config>,
+    mut multipart: Multipart,
+) -> Result<Json<serde_json::Value>> {
+    const MAX_SOUND_BYTES: usize = 400 * 1024;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| AppError::BadRequest(e.to_string()))?
+    {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let data = field.bytes().await.map_err(|e| AppError::BadRequest(e.to_string()))?;
+        if data.len() > MAX_SOUND_BYTES {
+            return Err(AppError::BadRequest("Sound file is larger than 400 KB".into()));
+        }
+        let ext = if data.starts_with(b"OggS") {
+            "ogg"
+        } else if data.len() > 12 && data.starts_with(b"RIFF") && &data[8..12] == b"WAVE" {
+            "wav"
+        } else if data.starts_with(b"ID3") || (data.len() > 2 && data[0] == 0xFF && data[1] & 0xE0 == 0xE0) {
+            "mp3"
+        } else {
+            return Err(AppError::BadRequest("Use an mp3, ogg or wav file".into()));
+        };
+        let relative = format!("audio/defence/{}.{}", Uuid::new_v4(), ext);
+        write_bytes(&config.upload_dir, &relative, &data).await?;
+        return Ok(Json(serde_json::json!({ "url": public_static_url(&relative) })));
+    }
+    Err(AppError::BadRequest("No file field found".to_string()))
 }
 
 pub async fn admin_list_defence_works(
@@ -7891,23 +7948,67 @@ pub async fn admin_save_defence_work(
     Ok(Json(service.admin_save_defence_work(body).await?))
 }
 
-pub async fn admin_list_defence_trees(
-    State(service): State<AppService>,
-) -> Result<Json<Vec<crate::defence::AdminDefenceTree>>> {
-    Ok(Json(service.admin_defence_trees().await?))
-}
-
-pub async fn admin_save_defence_tree(
-    State(service): State<AppService>,
-    Json(body): Json<crate::defence::SaveDefenceTree>,
-) -> Result<Json<Vec<crate::defence::AdminDefenceTree>>> {
-    Ok(Json(service.admin_save_defence_tree(body).await?))
-}
-
 pub async fn admin_defence_changes(
     State(service): State<AppService>,
 ) -> Result<Json<Vec<crate::defence::DefenceChangeDto>>> {
     Ok(Json(service.admin_defence_changes(200).await?))
+}
+
+// Протокол боя «Обороны работы»: партии, проверка, записи, выгрузка, пакетный прогон, проверка по одному.
+
+pub async fn admin_defence_protocol_runs(
+    State(service): State<AppService>,
+) -> Result<Json<Vec<crate::services::ProtocolRunDto>>> {
+    Ok(Json(service.admin_defence_protocol_runs().await?))
+}
+
+pub async fn admin_defence_protocol_report(
+    State(service): State<AppService>,
+    Path(id): Path<Uuid>,
+) -> Result<Json<crate::services::ProtocolReportDto>> {
+    Ok(Json(service.defence_protocol_report(id).await?))
+}
+
+pub async fn admin_defence_protocol_records(
+    State(service): State<AppService>,
+    Path(id): Path<Uuid>,
+    Query(q): Query<crate::services::ProtocolRecordsQuery>,
+) -> Result<Json<crate::services::ProtocolRecordsDto>> {
+    Ok(Json(service.admin_defence_protocol_records(id, q).await?))
+}
+
+pub async fn admin_defence_protocol_export(
+    State(service): State<AppService>,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse> {
+    let text = service.admin_defence_protocol_export(id).await?;
+    Ok((
+        [
+            (axum::http::header::CONTENT_TYPE, "application/x-ndjson".to_string()),
+            (axum::http::header::CONTENT_DISPOSITION, format!("attachment; filename=\"defence-{id}.ndjson\"")),
+        ],
+        text,
+    ))
+}
+
+pub async fn admin_defence_protocol_batch(
+    State(service): State<AppService>,
+    Json(body): Json<crate::services::ProtocolBatchRequest>,
+) -> Result<Json<defence_core::batch::Summary>> {
+    Ok(Json(service.admin_defence_protocol_batch(body).await?))
+}
+
+pub async fn admin_defence_protocol_bot_run(
+    State(service): State<AppService>,
+    Json(body): Json<crate::services::ProtocolBotRunRequest>,
+) -> Result<Json<crate::services::ProtocolReportDto>> {
+    Ok(Json(service.admin_defence_protocol_bot_run(body.game).await?))
+}
+
+pub async fn admin_defence_protocol_one_by_one(
+    State(service): State<AppService>,
+) -> Result<Json<crate::services::ProtocolOneByOneDto>> {
+    Ok(Json(service.admin_defence_protocol_one_by_one().await?))
 }
 
 pub async fn admin_defence_probe(

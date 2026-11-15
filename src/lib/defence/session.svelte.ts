@@ -3,6 +3,7 @@
 // ввода тоже: их делает страница через `DefenceHooks`. Страница читает и пишет
 // поля, панели получают их пропсами.
 
+import { loadShotControl, saveShotControl, type ShotControl } from './shotControl';
 import { get } from 'svelte/store';
 import { t, lang, type TranslationKey } from '$lib/i18n';
 import { api, ApiError } from '$lib/api';
@@ -22,6 +23,7 @@ import {
   type DefenceRun,
   type DefenceState,
   type Condition,
+  CONDITIONS,
   type DefenceWork,
   type Engine,
   type Group,
@@ -33,6 +35,7 @@ import {
   type Unlock,
 } from './engine';
 import { cardTitle, type PrepTab } from './ui/view';
+import { FrameMeter } from './frames';
 
 export const SQUAD = 3;
 const SQUAD_KEY = 'gotiga_defence_squad';
@@ -47,19 +50,29 @@ function readSquadSize(): number {
     return SQUAD_DEFAULT;
   }
 }
+const BOOST_STRIP_KEY = 'gotiga_defence_boost_strip';
+
+/** Как показывать окно усиления: полосой снизу без затемнения (`1`) или на весь экран. */
+function readBoostStrip(): boolean {
+  try {
+    return localStorage.getItem(BOOST_STRIP_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 const GUEST_KEY = 'gotiga_battle_guest';
 const RIBBON_GAP_SECONDS = 2;
 const TIPS_KEY = 'gotiga_defence_tips';
 
 /** Подсказки про босса, которые игрок уже усвоил: показываются, пока не усвоены. */
-type Learned = { mirror: boolean; fire: boolean };
+type Learned = { mirror: boolean; fire: boolean; arms: boolean };
 
 function readLearned(): Learned {
   try {
     const raw = JSON.parse(localStorage.getItem(TIPS_KEY) ?? '{}');
-    return { mirror: !!raw.mirror, fire: !!raw.fire };
+    return { mirror: !!raw.mirror, fire: !!raw.fire, arms: !!raw.arms };
   } catch {
-    return { mirror: false, fire: false };
+    return { mirror: false, fire: false, arms: false };
   }
 }
 
@@ -87,14 +100,24 @@ export interface DefenceHooks {
   waveBegun(): void;
   /** Событие движка за шаг: звуки, вспышки, движения карт. */
   event(e: DefenceEvent, now: number): void;
+  /** Конец волны: поле может задержать итог, пока доигрывает гибель босса. */
+  finale(): Promise<void>;
   /** Вернуть фокус на поле, когда оно открылось. */
   focusField(): void;
   /** Страница закрыла партию (возврат к выбору): остановить цикл. */
   left(): void;
 }
 
+/** Шаги мастера начала партии. «resume» стоит первым, только если есть открытая партия. */
+export type WizardStep = 'resume' | 'mode' | 'work' | 'squad' | 'ready';
+export const WIZARD_STEPS: WizardStep[] = ['mode', 'work', 'squad', 'ready'];
+
 export class DefenceSession {
   screen = $state<'choose' | 'play'>('choose');
+  /** Шаг мастера; его ставит страница по адресу (`?step=`). */
+  step = $state<WizardStep>('mode');
+  /** Игрок отказался продолжать открытую партию и начинает новую. */
+  freshChosen = $state(false);
   home = $state<DefenceHome | null>(null);
   cards = $state<BattleCard[]>([]);
   frames = $state<BattleFrame[]>([]);
@@ -105,6 +128,12 @@ export class DefenceSession {
   notice = $state<string | null>(null);
   workId = $state<string | null>(null);
   hard = $state(false);
+  /** Управление выстрелом: «Сам» (прицел мышью) или «Автоматически» (ближайший вредитель). Хранится в браузере. */
+  shotControl = $state<ShotControl>(loadShotControl());
+  setShotControl = (c: ShotControl) => {
+    this.shotControl = c;
+    saveShotControl(c);
+  };
   /** Бесконечные волны и условие партии: выбираются перед началом. */
   endless = $state(false);
   condition = $state<Condition | ''>('');
@@ -119,18 +148,40 @@ export class DefenceSession {
   runOpen = $state(false);
 
   engine: Engine | null = null;
+  /** Замер кадров волны для протокола боя; пишет поле, читает конец волны. */
+  meter = new FrameMeter();
   // Не `state`: так в компоненте называть нельзя (§ 14.1).
   game = $state.raw<DefenceState | null>(null);
   run = $state.raw<DefenceRun | null>(null);
   /** Состояние до последнего шага: поле рисует между ними. */
   prevGame: DefenceState | null = null;
   paused = $state(false);
+  /** Окно выбора усиления открыто игроком (клавиша E); пока открыто, время стоит. */
+  boostOpen = $state(false);
+  /** Галочка в окне: в следующий раз показать полосу снизу без затемнения. */
+  boostStrip = $state(readBoostStrip());
+  /** Как показано открытое сейчас окно: решается при открытии, галочка меняет только следующее. */
+  boostShownAsStrip = $state(false);
+
+  /** Открыть окно усиления; вид берётся из галочки на этот момент. */
+  openBoost = () => {
+    this.boostShownAsStrip = this.boostStrip;
+    this.boostOpen = true;
+  };
+
+  setBoostStrip = (on: boolean) => {
+    this.boostStrip = on;
+    try {
+      localStorage.setItem(BOOST_STRIP_KEY, on ? '1' : '0');
+    } catch {
+      // Хранилище закрыто: выбор действует до перезагрузки страницы.
+    }
+  };
   coming = $state<Group[]>([]);
   /** Цены и пороги ступеней — из движка, после его загрузки. */
   catalog = $state<Catalog | null>(null);
   tab = $state<PrepTab>('shop');
-  treeSlot = $state(0);
-  treeStep = $state<[number, number] | null>(null);
+  upgradeSlot = $state(0);
   placing = $state<LandKind | null>(null);
   hoverCell = $state<{ cx: number; cy: number } | null>(null);
   replacing = $state<number | null>(null);
@@ -140,6 +191,8 @@ export class DefenceSession {
   levelNotes = $state<string[]>([]);
   /** Итог последней волны: сколько убито, пыли, урона работе. Только в этой вкладке, после перезагрузки нет. */
   summary = $state<{ killed: number; dust: number; lost: number } | null>(null);
+  /** Оценка последней волны: звёзды и какие из трёх условий выполнены. */
+  lastRating = $state<{ stars: number; flags: boolean[] } | null>(null);
   waveStart: { hp: number; dust: number } | null = null;
   /** Считает страница по событиям `pestDown`; сессия берёт число в итог волны. */
   waveKilled = 0;
@@ -154,6 +207,14 @@ export class DefenceSession {
       .filter((x): x is { w: DefenceWork; item: FigurineListItem } => !!x.item),
   );
   readonly chosen = $derived(this.works.find((x) => x.w.figurineId === this.workId) ?? this.works[0] ?? null);
+  /** Можно ли взять эту работу при выбранном режиме: хард и бесконечные волны открываются победой на ней. */
+  workAllowed = (w: DefenceWork) => (!this.hard || !!this.home?.hardOpen || w.won) && (!this.endless || w.won);
+  /** Открыт ли хард вообще: настройкой автора или победой хоть на одной работе. */
+  readonly hardAvailable = $derived(!this.guest && (!!this.home?.hardOpen || (this.home?.works ?? []).some((w) => w.won)));
+  readonly endlessAvailable = $derived(!this.guest && (this.home?.works ?? []).some((w) => w.won));
+  readonly openRun = $derived(this.home?.current?.status === 'active' ? this.home.current : null);
+  /** Шаги по порядку: с «resume» впереди, пока есть открытая партия и игрок не выбрал новую. */
+  readonly steps = $derived<WizardStep[]>(this.openRun && !this.freshChosen ? ['resume', ...WIZARD_STEPS] : WIZARD_STEPS);
   readonly ownCards = $derived(this.cards.filter((c) => this.home?.ownCards.includes(c.id)));
   readonly guestCards = $derived(
     (this.home?.guestCards ?? [])
@@ -169,9 +230,32 @@ export class DefenceSession {
   readonly showHints = $derived(!!this.game && this.game.wave < 2);
   /** Подсказка про босса на поле: зеркало, пока игрок не отразил ни одного луча;
    *  тушение, пока он не потушил огонь сам. */
-  tip = $state<'mirror' | 'fire' | null>(null);
-  private learned: Learned = { mirror: false, fire: false };
+  tip = $state<'mirror' | 'fire' | 'arms' | null>(null);
+  private learned: Learned = { mirror: false, fire: false, arms: false };
   /** Босс этой волны ещё не вышел: в расписании стоит его метка. */
+  /** Хард: сколько секунд до конца волны; 0, пока волну держит босс. */
+  readonly hardSecondsLeft = $derived.by(() => {
+    if (!this.game?.waveEnd) return 0;
+    return Math.max(0, Math.ceil((this.game.waveEnd - this.game.tick) / (this.engine?.stepsPerSecond ?? 30)));
+  });
+  /** Хард: часы волны над полем. Время М:СС; последняя треть волны жёлтая, последние
+   *  10 секунд красные; пока волну держит босс, вместо времени слово «Босс». */
+  readonly hardClock = $derived.by(() => {
+    const g = this.game;
+    if (!g?.waveEnd || !this.fighting) return null;
+    const sps = this.engine?.stepsPerSecond ?? 30;
+    const left = g.waveEnd - g.tick;
+    if (left <= 0) return { boss: true, text: '', tone: 'last' as const };
+    const sec = Math.ceil(left / sps);
+    const text = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+    const tone = sec <= 10 ? ('last' as const) : left * 3 <= g.waveEnd ? ('warn' as const) : ('calm' as const);
+    return { boss: false, text, tone };
+  });
+  /** Хард: сколько секунд до выхода босса. */
+  readonly hardBossSeconds = $derived.by(() => {
+    if (!this.game?.bossAt) return 0;
+    return Math.max(0, Math.ceil((this.game.bossAt - this.game.tick) / (this.engine?.stepsPerSecond ?? 30)));
+  });
   readonly bossComing = $derived(!!this.game && this.fighting && !!this.game.bossNext && !this.game.bossCalled);
   /** Расписание волны: кто, откуда и через сколько секунд. Подряд идущие
    *  вредители одного вида с одной стороны (не дольше 2 с) — одна группа. */
@@ -189,7 +273,7 @@ export class DefenceSession {
   readonly between = $derived(this.game?.phase === 'ready' && !this.saving && !this.saveFault);
   /** Итог или подготовка закрывают игровой экран: под ними нельзя ни нажать, ни дойти табом. */
   readonly covered = $derived(this.between && this.run?.status === 'active' && !this.placing);
-  /** Была ли работа защищена до этой партии: тогда «Тяжёлый» уже не новость.
+  /** Была ли работа защищена до этой партии: тогда хард уже не новость.
    *  `home` читается заново только при возврате к выбору. */
   readonly wonBefore = $derived(!!this.home?.works.find((w) => w.figurineId === this.run?.figurineId)?.won);
   readonly runWork = $derived(this.run ? (this.figurines.find((f) => f.id === this.run!.figurineId) ?? null) : null);
@@ -240,8 +324,11 @@ export class DefenceSession {
       this.home = h;
       this.hooks.images(h.images);
       this.workId = this.fromLink(h.works) ?? h.works[0]?.figurineId ?? null;
+      this.linked = this.fromLink(h.works) !== null;
       // Свои карты: по умолчанию первые по размеру отряда, чтобы «Начать» работало сразу.
       this.picked = h.ownCards.slice(0, this.squadSize);
+      // Прошлый выбор подставляется сам, но не поверх работы из ссылки.
+      this.applyLast(!this.linked);
       if (h.current) await this.enter(h.current);
     } catch {
       this.fault = tr('defenceLoadFault');
@@ -299,6 +386,99 @@ export class DefenceSession {
   }
 
   levelOf = (cardId: string) => this.home?.levels.find((l) => l.cardId === cardId);
+
+  /** Работа пришла ссылкой `?work=`: шаг «Работа» пропускается. */
+  linked = false;
+
+  /** Есть ли что подставить кнопкой «Как в прошлый раз». */
+  readonly hasLast = $derived(!!this.home?.lastChoice && !this.guest);
+
+  /** Подставить прошлый выбор. Работа, карта или режим, которых уже нет или которые закрыты, остаются как были. */
+  applyLast = (withWork = true) => {
+    const last = this.home?.lastChoice;
+    const home = this.home;
+    if (!last || !home || this.guest) return;
+    const work = home.works.find((w) => w.figurineId === last.figurineId);
+    this.hard = last.hard && (home.hardOpen || !!work?.won);
+    this.endless = last.endless && !!work?.won;
+    this.condition = CONDITIONS.find((c) => c === last.condition) ?? '';
+    if (withWork && work && this.workAllowed(work)) this.workId = work.figurineId;
+    if (Number.isInteger(last.squadSize) && last.squadSize >= 1 && last.squadSize <= SQUAD) this.squadSize = last.squadSize;
+    const own = home.ownCards;
+    const kept = last.cardIds.filter((id) => own.includes(id)).slice(0, this.squadSize);
+    this.picked = [...kept, ...own.filter((id) => !kept.includes(id))].slice(0, this.squadSize);
+  };
+
+  /** Выбор режима: работа, которая ему не подходит, заменяется первой подходящей. */
+  setMode = (hard: boolean, endless: boolean) => {
+    this.hard = hard && this.hardAvailable;
+    this.endless = endless && this.endlessAvailable;
+    if (this.chosen && !this.workAllowed(this.chosen.w)) {
+      this.workId = this.works.find((x) => this.workAllowed(x.w))?.w.figurineId ?? this.workId;
+    }
+  };
+
+  /** Условие выпало случайно: кнопка в мастере тогда называется «Перебросить». */
+  conditionRolled = $state(false);
+
+  /** Случайное условие партии. */
+  randomCondition = () => {
+    this.condition = CONDITIONS[Math.floor(Math.random() * CONDITIONS.length)];
+    this.conditionRolled = true;
+  };
+
+  /** Выбор условия руками. */
+  pickCondition = (c: Condition | '') => {
+    this.condition = c;
+    this.conditionRolled = false;
+  };
+
+  /** Поставить карту в слот отряда: на занятое место — взамен, карта из другого слота — обмен местами. */
+  placeAt = (slot: number, id: string) => {
+    const cur = [...this.picked];
+    const from = cur.indexOf(id);
+    const at = Math.min(Math.max(slot, 0), cur.length);
+    if (from >= 0) {
+      if (from === at) return;
+      if (at >= cur.length) {
+        cur.splice(from, 1);
+        cur.push(id);
+      } else {
+        [cur[from], cur[at]] = [cur[at], cur[from]];
+      }
+    } else if (at < cur.length) {
+      cur[at] = id;
+    } else {
+      cur.push(id);
+    }
+    this.picked = cur.slice(0, this.squadSize);
+  };
+
+  /** Убрать карту из слота. */
+  removeAt = (slot: number) => {
+    this.picked = this.picked.filter((_, i) => i !== slot);
+  };
+
+  /** «Собрать за меня»: карты с самым высоким уровнем обороны. */
+  autoSquad = () => {
+    const own = [...this.ownCards].sort((a, b) => {
+      const x = this.levelOf(a.id);
+      const y = this.levelOf(b.id);
+      return (y?.level ?? 1) - (x?.level ?? 1) || (y?.xp ?? 0) - (x?.xp ?? 0);
+    });
+    this.picked = own.slice(0, this.squadSize).map((c) => c.id);
+  };
+
+  /** Сделать выбранную карту героем (первое место). */
+  makeHero = (id: string) => {
+    if (!this.picked.includes(id)) return;
+    this.picked = [id, ...this.picked.filter((p) => p !== id)];
+  };
+
+  /** Новая партия вместо открытой: шаги идут без «resume». */
+  chooseFresh = () => {
+    this.freshChosen = true;
+  };
 
   seconds = (ticks: number) => Math.ceil(ticks / (this.engine?.stepsPerSecond ?? 30));
 
@@ -381,12 +561,13 @@ export class DefenceSession {
       this.fault = tr('defenceEngineFault');
       return;
     }
-    this.catalog = this.engine.catalog();
     this.levelNotes = [];
     this.unlockedNow = null;
     this.giveUpArmed = false;
     this.saveFault = false;
     this.apply(r);
+    // Каталог — после загрузки партии: числа берутся из её баланса, а не из умолчаний.
+    this.catalog = this.engine.catalog();
     this.paused = false;
     this.tab = 'shop';
     this.summary = null;
@@ -439,10 +620,6 @@ export class DefenceSession {
     }
   };
 
-  boost = async (slot: number) => {
-    if (await this.send({ type: 'boost', slot })) interact('defence_boost', String(slot), null, false);
-  };
-
   moreOptions = async (of: OfferKind) => {
     if (await this.send({ type: 'moreOptions', of })) {
       this.rewardPick = null;
@@ -476,30 +653,21 @@ export class DefenceSession {
     if (await this.send({ type: 'take', slot, up })) interact('defence_pick', `${slot}:${up}:${this.game?.wave ?? 0}:take`, null, false);
   };
 
+  removeUp = async (slot: number, index: number) => {
+    if (await this.send({ type: 'removeUpgrade', slot, index })) interact('defence_remove', 'upgrade', null, false);
+  };
+
   moreUps = async (slot: number) => {
     if (await this.send({ type: 'moreUpgrades', slot })) interact('defence_more', 'upgrades', null, false);
   };
 
   /** Улучшения, которые карта может взять сейчас, — у движка (свободное очко). */
   upgradesOpen = (slot: number): Up[] => this.engine?.upgradesOpen(slot) ?? [];
+  /** Сколько пыли даст продажа оружия (по правилам движка; страница только показывает). */
+  weaponValue = (slot: number, index: number): number => this.engine?.weaponValue(slot, index) ?? 0;
 
-  finish = async (slot: number, branch: number, pick: number) => {
-    const f = this.game?.squad[slot];
-    const at = `${slot}:${branch}:3:${this.game?.wave ?? 0}:${f?.card.level ?? 1}:${pick}`;
-    if (await this.send({ type: 'finish', slot, branch, pick })) interact('defence_upgrade', at, null, false);
-  };
-
-  retake = async (slot: number, branch: number) => {
-    if (await this.send({ type: 'retake', slot, branch })) interact('defence_retake', `${slot}:${branch}`, null, false);
-  };
-
-  upgrade = async (slot: number, branch: number) => {
-    // Что и когда берут: карта:ветка:ступень:волна:уровень карты. Замер читает
-    // по этому, какие ступени берут и на какой волне (план роста, этап 0).
-    const f = this.game?.squad[slot];
-    const step = f?.taken[branch] ?? 0;
-    const at = `${slot}:${branch}:${step}:${this.game?.wave ?? 0}:${f?.card.level ?? 1}`;
-    if (await this.send({ type: 'upgrade', slot, branch })) interact('defence_upgrade', at, null, false);
+  retake = async (slot: number) => {
+    if (await this.send({ type: 'retake', slot })) interact('defence_retake', String(slot), null, false);
   };
 
   replaceWith = async (cardId: string) => {
@@ -536,12 +704,14 @@ export class DefenceSession {
     if (!this.engine || !this.between || this.game?.offer.length) return;
     this.prep = false;
     this.engine.begin();
+    this.meter.reset();
     this.take(performance.now() / 1000);
     this.waveStart = this.game ? { hp: this.game.work.hp, dust: this.game.dust } : null;
     this.waveKilled = 0;
     this.waveTotal = this.game ? this.game.pests.length + this.game.spawns.length : 0;
     this.summary = null;
     this.prevGame = null;
+    this.lastRating = null;
     this.paused = false;
     this.placing = null;
     this.replacing = null;
@@ -577,7 +747,7 @@ export class DefenceSession {
       if (this.tip === 'mirror') this.tip = null;
     } else if (e.type === 'workBurning') {
       const stored = readLearned();
-      this.learned = { mirror: this.learned.mirror || stored.mirror, fire: stored.fire };
+      this.learned = { mirror: this.learned.mirror || stored.mirror, fire: stored.fire, arms: this.learned.arms || stored.arms };
       if (!this.learned.fire) this.tip = 'fire';
     } else if ((e.type === 'fireLevel' && e.level === 0) || e.type === 'workExtinguished') {
       if (this.tip === 'fire') {
@@ -585,7 +755,17 @@ export class DefenceSession {
         writeLearned(this.learned);
         this.tip = null;
       }
+    } else if (e.type === 'waveRated') {
+      this.lastRating = { stars: e.stars, flags: e.flags };
+    } else if (e.type === 'weaponTaken') {
+      // Первое найденное оружие: подсказка про выброс на `R`, пока волна не кончится.
+      if (!this.learned.arms) this.learned = { ...this.learned, arms: readLearned().arms };
+      if (!this.learned.arms && !this.tip) this.tip = 'arms';
     } else if (e.type === 'waveCleared' || e.type === 'won' || e.type === 'lost') {
+      if (this.tip === 'arms') {
+        this.learned.arms = true;
+        writeLearned(this.learned);
+      }
       this.tip = null;
     }
   }
@@ -603,11 +783,12 @@ export class DefenceSession {
     // Сыгранная волна — та, перед которой стоит партия у сервера.
     const played = run.state.wave;
     try {
-      const r = await api.finishDefenceWave(token, run.id, played, log, {
-        workHp: local.work.hp,
-        tick: local.tick,
-        won,
-      });
+      await this.hooks.finale();
+      // Протокол боя включён у партии: кадры и отпечатки состояния уходят вместе с записью.
+      const page = local.trace
+        ? { ...this.meter.summary(), hashes: engine.digests(), wasm: `bytes:${engine.wasmBytes}` }
+        : undefined;
+      const r = await api.finishDefenceWave(token, run.id, played, log, { workHp: local.work.hp, tick: local.tick, won }, page);
       this.apply(r);
       const start = this.waveStart;
       this.summary = start
@@ -673,6 +854,7 @@ export class DefenceSession {
     this.run = null;
     this.placing = null;
     this.screen = 'choose';
+    this.freshChosen = false;
     matchChrome.uncover();
     // Уровни, открытое и защищённые работы могли смениться.
     try {

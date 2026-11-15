@@ -4,7 +4,7 @@
 import { cardCopy } from '$lib/battles';
 import type { Lang, TranslationKey } from '$lib/i18n';
 import type { BattleCard } from '$lib/types/api';
-import type { Action, Group, Item, LandKind, Material, PestKind, Reward, Side, SquadBonus } from '$lib/defence/engine';
+import type { Action, Group, Item, LandKind, Material, PestKind, Reward, Side, SquadBonus, WeaponKind } from '$lib/defence/engine';
 
 export const MATERIAL_KEY: Record<Material, TranslationKey> = {
   ceramic: 'defenceMaterialCeramic',
@@ -21,6 +21,9 @@ export const PEST_KEY: Record<PestKind, TranslationKey> = {
   cat: 'defencePestCat',
   sunBoss: 'defencePestSunBoss',
   fireBeam: 'defencePestFireBeam',
+  thief: 'defencePestThief',
+  alpha: 'defencePestAlpha',
+  queen: 'defencePestQueen',
 };
 export const PEST_TEXT_KEY: Record<PestKind, TranslationKey> = {
   mouse: 'defencePestMouseText',
@@ -30,6 +33,9 @@ export const PEST_TEXT_KEY: Record<PestKind, TranslationKey> = {
   cat: 'defencePestCatText',
   sunBoss: 'defencePestSunBossText',
   fireBeam: 'defencePestFireBeamText',
+  thief: 'defencePestThiefText',
+  alpha: 'defencePestAlphaText',
+  queen: 'defencePestQueenText',
 };
 export const SIDE_KEY: Record<Side, TranslationKey> = {
   top: 'defenceSideTop',
@@ -111,6 +117,9 @@ export const LOCKED_LANDS: LandKind[] = ['mousetrap', 'rug'];
 /** Ключи предметов: `defenceItem<Имя>` и `defenceItem<Имя>Text`. */
 export const itemKey = (i: Item) => `defenceItem${i[0].toUpperCase()}${i.slice(1)}` as TranslationKey;
 export const itemTextKey = (i: Item) => `${itemKey(i)}Text` as TranslationKey;
+export const weaponKey = (w: WeaponKind) => `defenceWeapon${w[0].toUpperCase()}${w.slice(1)}` as TranslationKey;
+export const TIER_KEY = ['defenceTierCommon', 'defenceTierRare', 'defenceTierStrong'] as const satisfies readonly TranslationKey[];
+export const weaponTextKey = (w: WeaponKind) => `${weaponKey(w)}Text` as TranslationKey;
 
 /** Цвет заполнения здоровья: от зелёного к красному. */
 export function hpColor(hp: number, maxHp: number) {
@@ -119,7 +128,7 @@ export function hpColor(hp: number, maxHp: number) {
 }
 
 /** Вкладки экрана «Подготовка». */
-export type PrepTab = 'shop' | 'tree' | 'lands' | 'services';
+export type PrepTab = 'shop' | 'arms' | 'upgrades' | 'lands' | 'services';
 
 /** Название карты на языке `l`. В разметке: `cardTitle(c, $lang)`. */
 export function cardTitle(c: BattleCard | undefined, l: Lang) {
@@ -129,6 +138,22 @@ export function cardTitle(c: BattleCard | undefined, l: Lang) {
 /** «Мышь × 3 — сверху»: группа вредителей следующей волны. В разметке: `groupLine(g, $t)`. */
 export function groupLine(g: Group, tt: (key: TranslationKey) => string) {
   return `${tt(PEST_KEY[g.kind])} × ${g.count} — ${tt(SIDE_KEY[g.side])}`;
+}
+
+/** Хард: у группы нет стороны выхода и времени — строка только про вид и число. */
+export function kindLine(g: Group, tt: (key: TranslationKey) => string) {
+  return `${tt(PEST_KEY[g.kind])} × ${g.count}`;
+}
+
+/** Хард: группы волны сведены по виду вредителя (сколько каждого выйдет за волну). */
+export function byKind(groups: Group[]): Group[] {
+  const total = new Map<Group['kind'], Group>();
+  for (const g of groups) {
+    const have = total.get(g.kind);
+    if (have) have.count += g.count;
+    else total.set(g.kind, { ...g, at: 0 });
+  }
+  return [...total.values()];
 }
 
 /** Бонусы за состав: название и условие словами. */
@@ -145,4 +170,13 @@ export const BONUS_TEXT_KEY: Record<SquadBonus, TranslationKey> = {
   threeRaces: 'defenceBonusThreeRacesText',
   shieldAndHeal: 'defenceBonusShieldAndHealText',
   twinHelpers: 'defenceBonusTwinHelpersText',
+};
+
+/** Опасные этой работе: у кого урон по её материалу выше обычного (`PestKind::against`). */
+export const DANGER: Record<Material, TranslationKey[]> = {
+  cloth: ['defenceDangerMothCloth', 'defenceDangerDampCloth', 'defenceDangerSunbeamCloth'],
+  wood: ['defenceDangerMouseWood', 'defenceDangerDampWood'],
+  ceramic: ['defenceDangerCatCeramic'],
+  metal: ['defenceDangerDampMetal'],
+  resin: ['defenceDangerSunbeamResin'],
 };

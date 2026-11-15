@@ -11,6 +11,8 @@ import {
   QUENCH_STEPS,
   ROOM_H,
   ROOM_W,
+  WORK_X,
+  WORK_Y,
   WORK_RADIUS,
   type Fighter,
   type Pest,
@@ -23,15 +25,13 @@ const PAPER = '#f8f1e7';
 const WATER = '#3f6c8c';
 const FLAME = '#e8731f';
 
-const CX = ROOM_W / 2;
-const CY = ROOM_H / 2;
 
 /** Центр стороны комнаты, откуда светит окно. */
 function windowAt(side: Side): { x: number; y: number } {
-  if (side === 'top') return { x: CX, y: 0 };
-  if (side === 'bottom') return { x: CX, y: ROOM_H };
-  if (side === 'left') return { x: 0, y: CY };
-  return { x: ROOM_W, y: CY };
+  if (side === 'top') return { x: WORK_X, y: 0 };
+  if (side === 'bottom') return { x: WORK_X, y: ROOM_H };
+  if (side === 'left') return { x: 0, y: WORK_Y };
+  return { x: ROOM_W, y: WORK_Y };
 }
 
 function segmentDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -46,7 +46,7 @@ function segmentDist(px: number, py: number, ax: number, ay: number, bx: number,
 /** Карта на линии «окно — работа»: она отражает луч (то же правило, что `boss::covering`). */
 function covering(v: View, p: Pest): Fighter | null {
   const r = BEAM_BLOCK + FIGHTER_RADIUS;
-  return v.state.squad.find((f) => !f.fallen && segmentDist(f.x, f.y, p.wx, p.wy, CX, CY) <= r) ?? null;
+  return v.state.squad.find((f) => !f.fallen && segmentDist(f.x, f.y, p.wx, p.wy, WORK_X, WORK_Y) <= r) ?? null;
 }
 
 function bossPest(v: View): Pest | null {
@@ -96,7 +96,7 @@ function drop(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, al
 
 /** Мышь на работе: туда же, куда целится тушение. */
 export function aimOnWork(v: View): boolean {
-  return !!v.aim && Math.hypot(v.aim.x - CX, v.aim.y - CY) <= WORK_RADIUS + QUENCH_AIM;
+  return !!v.aim && Math.hypot(v.aim.x - WORK_X, v.aim.y - WORK_Y) <= WORK_RADIUS + QUENCH_AIM;
 }
 
 /** Курсор над горящей работой — капля вместо перекрестия. */
@@ -257,7 +257,7 @@ export function bossBar(ctx: CanvasRenderingContext2D, v: View, k: number) {
   if (!boss || v.state.phase !== 'fighting') return;
   const w = 5600;
   const h = Math.max(200, 10 / k);
-  const x = CX - w / 2;
+  const x = WORK_X - w / 2;
   const y = 80;
   const share = Math.max(0, boss.hp / boss.maxHp);
   ctx.save();
@@ -287,8 +287,8 @@ export function bossBar(ctx: CanvasRenderingContext2D, v: View, k: number) {
   ctx.strokeStyle = PAPER;
   ctx.fillStyle = INK;
   const text = `${v.labels.boss} · ${boss.hp} / ${boss.maxHp}`;
-  ctx.strokeText(text, CX, y + h / 2);
-  ctx.fillText(text, CX, y + h / 2);
+  ctx.strokeText(text, WORK_X, y + h / 2);
+  ctx.fillText(text, WORK_X, y + h / 2);
   ctx.restore();
 }
 
@@ -320,7 +320,7 @@ export function queueMarks(ctx: CanvasRenderingContext2D, v: View, k: number) {
       ctx.lineWidth = 60;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(CX, CY);
+      ctx.lineTo(WORK_X, WORK_Y);
       ctx.stroke();
       ctx.setLineDash([]);
     }
@@ -348,8 +348,8 @@ export function workFire(ctx: CanvasRenderingContext2D, v: View, k: number) {
   const fire = v.state.work.fire;
   if (fire <= 0) return;
   const size = WORK_RADIUS * 2.6;
-  const x = CX - size / 2;
-  const y = CY - size / 2;
+  const x = WORK_X - size / 2;
+  const y = WORK_Y - size / 2;
   const t = v.still ? 0 : v.now;
   ctx.save();
   // Свечение вокруг рамки работы.
@@ -381,7 +381,7 @@ export function workFire(ctx: CanvasRenderingContext2D, v: View, k: number) {
   if (v.state.phase !== 'fighting') return;
   const control = v.state.squad[v.state.control];
   const reach = WORK_RADIUS + FIGHTER_RADIUS + QUENCH_REACH;
-  const inside = !!control && !control.fallen && Math.hypot(control.x - CX, control.y - CY) <= reach;
+  const inside = !!control && !control.fallen && Math.hypot(control.x - WORK_X, control.y - WORK_Y) <= reach;
   const aimed = aimOnWork(v);
   const active = inside && aimed;
 
@@ -392,7 +392,7 @@ export function workFire(ctx: CanvasRenderingContext2D, v: View, k: number) {
   if (!inside) ctx.setLineDash([160, 130]);
   ctx.fillStyle = inside ? 'rgba(63,108,140,0.08)' : 'rgba(63,108,140,0.03)';
   ctx.beginPath();
-  ctx.arc(CX, CY, reach, 0, Math.PI * 2);
+  ctx.arc(WORK_X, WORK_Y, reach, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
   ctx.setLineDash([]);
@@ -402,8 +402,10 @@ export function workFire(ctx: CanvasRenderingContext2D, v: View, k: number) {
   ctx.lineWidth = 4 / k;
   ctx.strokeStyle = PAPER;
   ctx.fillStyle = WATER;
-  ctx.strokeText(v.labels.quench, CX, CY + reach - 110);
-  ctx.fillText(v.labels.quench, CX, CY + reach - 110);
+  // В харде работа у нижней стены: подпись не уходит за край комнаты.
+  const labelY = Math.min(WORK_Y + reach - 110, ROOM_H - 120);
+  ctx.strokeText(v.labels.quench, WORK_X, labelY);
+  ctx.fillText(v.labels.quench, WORK_X, labelY);
   ctx.restore();
 
   // Кольцо тушения вокруг работы: заполняется, пока выполнены оба условия.
@@ -413,14 +415,14 @@ export function workFire(ctx: CanvasRenderingContext2D, v: View, k: number) {
   ctx.strokeStyle = 'rgba(63,108,140,0.25)';
   ctx.lineWidth = 90;
   ctx.beginPath();
-  ctx.arc(CX, CY, ringR, 0, Math.PI * 2);
+  ctx.arc(WORK_X, WORK_Y, ringR, 0, Math.PI * 2);
   ctx.stroke();
   const share = v.state.work.quench / QUENCH_STEPS;
   if (share > 0) {
     ctx.strokeStyle = WATER;
     ctx.lineWidth = 120;
     ctx.beginPath();
-    ctx.arc(CX, CY, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * share);
+    ctx.arc(WORK_X, WORK_Y, ringR, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * share);
     ctx.stroke();
   }
   ctx.restore();
@@ -433,14 +435,14 @@ export function workFire(ctx: CanvasRenderingContext2D, v: View, k: number) {
       ctx.globalAlpha = (1 - ph) * 0.45;
       ctx.fillStyle = '#e9eef0';
       ctx.beginPath();
-      ctx.arc(CX - 700 + i * 280 + Math.sin(t * 2 + i) * 60, CY - 500 - ph * 900, 120 + ph * 160, 0, Math.PI * 2);
+      ctx.arc(WORK_X - 700 + i * 280 + Math.sin(t * 2 + i) * 60, WORK_Y - 500 - ph * 900, 120 + ph * 160, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
   }
 
   // Капля на работе зовёт навести на неё мышь; пока мышь там, её заменяет курсор.
-  if (inside && !aimed) drop(ctx, CX, CY, 560, v.still ? 0.9 : 0.55 + Math.sin(t * 5) * 0.35);
+  if (inside && !aimed) drop(ctx, WORK_X, WORK_Y, 560, v.still ? 0.9 : 0.55 + Math.sin(t * 5) * 0.35);
 }
 
 /** Уровень огня значками рядом со здоровьем работы. */
@@ -449,8 +451,8 @@ export function firePips(ctx: CanvasRenderingContext2D, v: View) {
   if (fire <= 0) return;
   const size = WORK_RADIUS * 2.6;
   const barW = size + 140;
-  const x0 = CX + barW / 2 + 260;
-  const y = CY - size / 2 - 220 - 190 / 2;
+  const x0 = WORK_X + barW / 2 + 260;
+  const y = WORK_Y - size / 2 - 220 - 190 / 2;
   ctx.save();
   for (let i = 0; i < FIRE_MAX; i++) {
     const on = i < fire;

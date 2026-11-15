@@ -13,6 +13,16 @@ edition = "2024"
 # переезжает.
 [dependencies]
 serde = { version = "1.0", features = ["derive", "rc"] }
+# Только для бинаря `defence-audit` (запись и чтение NDJSON); в WebAssembly не входит.
+serde_json = { version = "1.0", optional = true }
+
+[features]
+audit = ["dep:serde_json"]
+
+[[bin]]
+name = "defence-audit"
+path = "src/bin/defence-audit.rs"
+required-features = ["audit"]
 
 [dev-dependencies]
 serde_json = "1.0"

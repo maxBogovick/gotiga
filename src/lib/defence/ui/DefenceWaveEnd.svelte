@@ -1,4 +1,5 @@
 <script lang="ts">
+  import MusicVolume from '$lib/defence/ui/MusicVolume.svelte';
   /** Итог выигранной волны на весь экран: числа волны, награда из трёх,
    *  отряд, переход к «Подготовке» или к следующей волне. */
   import { t, lang } from '$lib/i18n';
@@ -7,13 +8,16 @@
   import type { BattleCard } from '$lib/types/api';
   import type { Catalog, DefenceState, OfferKind } from '$lib/defence/engine';
   import LifeBar from './LifeBar.svelte';
+  import WorkMarks from './WorkMarks.svelte';
   import { MATERIAL_KEY, REWARD_ICON, REWARD_KEY, REWARD_TEXT_KEY, cardTitle, hpColor } from './view';
 
   let {
     game,
     summary,
+    rating,
     levelNotes,
     workImageSrc,
+    markSeed,
     workTitle,
     squadCards,
     busy,
@@ -29,8 +33,11 @@
     game: DefenceState;
     /** Три числа волны; `null`, если партию вернули с сервера посреди забега. */
     summary: { killed: number; dust: number; lost: number } | null;
+    /** Оценка волны: звёзды и три условия. */
+    rating: { stars: number; flags: boolean[] } | null;
     levelNotes: string[];
     workImageSrc: string | undefined;
+    markSeed: number;
     workTitle: string;
     squadCards: BattleCard[];
     busy: boolean;
@@ -58,12 +65,13 @@
         <i class:done={i < game.wave} class:boss={(i + 1) % 5 === 0}></i>
       {/each}
     </span>
+    <MusicVolume />
     <span class="dust">{$t('defenceDust')}: <strong>{game.dust}</strong></span>
   </header>
   <div class="repbody">
     <div class="repwork">
       <figure class="wesheet">
-        <div class="wesheetpic">{#if workImageSrc}<img src={workImageSrc} alt="" />{/if}</div>
+        <div class="wesheetpic">{#if workImageSrc}<img src={workImageSrc} alt="" />{/if}<WorkMarks stage={game.work.marks} material={game.work.material} seed={markSeed} /></div>
         <figcaption><h3>{workTitle}</h3><span>{$t(MATERIAL_KEY[game.work.material])}</span></figcaption>
       </figure>
       <div class="hpbig" style="--hp:{hpColor(game.work.hp, game.work.maxHp)}" role="img" aria-label="{game.work.hp} / {game.work.maxHp}">
@@ -81,6 +89,16 @@
           <span class="chipx">{summary.killed} {$t('defenceStatKilled')}</span>
           <span class="chipx">+{Math.max(0, summary.dust)} {$t('defenceStatDust')}</span>
           <span class="chipx" class:bad={summary.lost > 0}>{summary.lost > 0 ? '−' : ''}{summary.lost} {$t('defenceStatWork')}</span>
+        </div>
+      {/if}
+      {#if rating}
+        <div class="werating" aria-label={$t('defenceRatingTitle')}>
+          <span class="stars" aria-hidden="true">{'★'.repeat(rating.stars)}{'☆'.repeat(3 - rating.stars)}</span>
+          <ul>
+            <li class:ok={rating.flags[0]}>{rating.flags[0] ? '✓' : '·'} {$t('defenceRatingNoDamage')}</li>
+            <li class:ok={rating.flags[1]}>{rating.flags[1] ? '✓' : '·'} {$t('defenceRatingStreak').replace('{n}', '8')}</li>
+            <li class:ok={rating.flags[2]}>{rating.flags[2] ? '✓' : '·'} {$t('defenceRatingStanding')}</li>
+          </ul>
         </div>
       {/if}
       {#each levelNotes as line (line)}<p class="gain">{line}</p>{/each}
@@ -181,7 +199,30 @@
     box-shadow: 0 14px 34px rgba(52, 37, 28, 0.28);
     transform: rotate(-1.2deg);
   }
+.werating {
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    margin: 0.2rem 0 0.6rem;
+  }
+.werating .stars {
+    font-size: 1.7rem;
+    letter-spacing: 0.1em;
+    color: #c65f3c;
+  }
+.werating ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.85rem;
+    color: #7a6556;
+  }
+.werating li.ok {
+    color: #34251c;
+    font-weight: 600;
+  }
 .wesheetpic {
+    position: relative;
     aspect-ratio: 1;
     background: #2a2018;
   }

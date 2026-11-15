@@ -13,12 +13,15 @@
   let loaded = $state(false);
   let section = $state<'all' | DefenceChange['section']>('all');
 
-  const SECTIONS: DefenceChange['section'][] = ['settings', 'work', 'tree', 'pictures', 'waves'];
+  const SECTIONS: DefenceChange['section'][] = ['settings', 'work', 'tree', 'pictures', 'effects', 'shots', 'weapons', 'waves'];
   const NAME: Record<DefenceChange['section'], TranslationKey> = {
     settings: 'adminDefenceSettings',
     work: 'adminDefenceWorks',
     tree: 'adminDefenceTrees',
     pictures: 'adminDefencePictures',
+    effects: 'adminDefenceEffects',
+    shots: 'adminDefenceShots',
+    weapons: 'adminDefenceWeapons',
     waves: 'adminDefenceWaves',
   };
   const shown = $derived(section === 'all' ? rows : rows.filter((r) => r.section === section));
@@ -44,6 +47,20 @@
       const n = (w: unknown) => (Array.isArray(w) ? w.length : 0);
       const g = (w: unknown) => (Array.isArray(w) ? w.reduce((s: number, x) => s + (Array.isArray(x) ? x.length : 0), 0) : 0);
       return $t('adminDefenceLogWaves').replace('{a}', String(n(a))).replace('{b}', String(n(b))).replace('{ga}', String(g(a))).replace('{gb}', String(g(b)));
+    }
+    if (c.section === 'effects') {
+      const n = (x: unknown) => (Array.isArray(x) ? x.length : 0);
+      const m = (x: unknown) => (x && typeof x === 'object' ? Object.keys(x).length : 0);
+      return $t('adminDefenceLogEffects').replace('{a}', String(n(a.presets))).replace('{b}', String(n(b.presets))).replace('{ca}', String(m(a.cards))).replace('{cb}', String(m(b.cards)));
+    }
+    if (c.section === 'shots') {
+      const n = (x: unknown) => (Array.isArray(x) ? x.length : 0);
+      const m = (x: unknown) => (x && typeof x === 'object' ? Object.keys(x).length : 0);
+      return $t('adminDefenceLogShots').replace('{a}', String(n(a.builds))).replace('{b}', String(n(b.builds))).replace('{ca}', String(m(a.cards))).replace('{cb}', String(m(b.cards)));
+    }
+    if (c.section === 'weapons') {
+      const m = (x: unknown) => (x && typeof x === 'object' ? Object.keys(x).length : 0);
+      return $t('adminDefenceLogWeapons').replace('{a}', String(m(a))).replace('{b}', String(m(b)));
     }
     if (c.section === 'tree') {
       let diff = 0;
@@ -74,7 +91,7 @@
         <span class="when">{when(c.createdAt)}</span>
         <span class="sec">{$t(NAME[c.section])}{c.subject ? ` · ${c.subject}` : ''}</span>
         <span class="sum">{summary(c)}</span>
-        <button type="button" onclick={() => onrestore(c)}>{$t('adminDefenceLogRestore')}</button>
+        {#if c.section !== 'tree' && c.section !== 'shots' && c.section !== 'weapons'}<button type="button" onclick={() => onrestore(c)}>{$t('adminDefenceLogRestore')}</button>{/if}
       </li>
     {:else}
       <li class="none">{$t('adminDefenceLogNone')}</li>

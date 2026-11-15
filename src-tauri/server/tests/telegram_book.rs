@@ -33,6 +33,7 @@ async fn spawn(pool: PgPool) -> String {
         rust_log: String::new(),
         admin_login: "admin".into(),
         admin_password: "test-password-123".into(),
+        dev_open_admin: false,
         cors_allowed_origins: vec![],
         telegram_bot_token: None,
         telegram_chat_id: None,

@@ -36,13 +36,48 @@ pub enum Up {
     SlowLong,
     // Щит.
     ShieldStrong,
+    // Новые у выстрела, удара по площади, рывка, замедления и щита.
+    ShotStrong,
+    ShotQuick,
+    ShotVolley,
+    AreaStrong,
+    AreaQuick,
+    AreaPull,
+    DashStrong,
+    DashQuick,
+    DashWide,
+    SlowQuick,
+    SlowHit,
+    SlowDeep,
+    ShieldWide,
+    ShieldLong,
+    ShieldQuick,
+    ShieldReflect,
+    // Бросок.
+    ThrowWide,
+    ThrowStrong,
+    ThrowSlow,
+    ThrowFar,
+    ThrowQuick,
+    // Лечение.
+    HealStrong,
+    HealWide,
+    HealLow,
+    HealWork,
+    HealQuick,
     // Сочетания.
+    DashShield,
+    ShieldHeals,
+    AreaFar,
+    DashSweep,
+    DashHeals,
+    ShieldKnock,
     StickyWave,
     StickyTrail,
     SlowingShot,
 }
 
-pub const ALL: [Up; 18] = [
+pub const ALL: [Up; 50] = [
     Up::Hit,
     Up::Health,
     Up::Armor,
@@ -58,9 +93,41 @@ pub const ALL: [Up; 18] = [
     Up::SlowWide,
     Up::SlowLong,
     Up::ShieldStrong,
+    Up::ShotStrong,
+    Up::ShotQuick,
+    Up::ShotVolley,
+    Up::AreaStrong,
+    Up::AreaQuick,
+    Up::AreaPull,
+    Up::DashStrong,
+    Up::DashQuick,
+    Up::DashWide,
+    Up::SlowQuick,
+    Up::SlowHit,
+    Up::SlowDeep,
+    Up::ShieldWide,
+    Up::ShieldLong,
+    Up::ShieldQuick,
+    Up::ShieldReflect,
+    Up::ThrowWide,
+    Up::ThrowStrong,
+    Up::ThrowSlow,
+    Up::ThrowFar,
+    Up::ThrowQuick,
+    Up::HealStrong,
+    Up::HealWide,
+    Up::HealLow,
+    Up::HealWork,
+    Up::HealQuick,
     Up::StickyWave,
     Up::StickyTrail,
     Up::SlowingShot,
+    Up::DashShield,
+    Up::ShieldHeals,
+    Up::AreaFar,
+    Up::DashSweep,
+    Up::DashHeals,
+    Up::ShieldKnock,
 ];
 
 /// Тема улучшения. Список закрыт.
@@ -72,22 +139,27 @@ pub enum Theme {
     Guard,
     Move,
     Range,
+    Heal,
 }
 
 pub fn themes(u: Up) -> &'static [Theme] {
     use Theme::*;
     match u {
-        Up::Reach | Up::ShotPierce | Up::ShotRange => &[Range],
-        Up::Speed | Up::DashLong | Up::DashTwice => &[Move],
-        Up::Stand | Up::ShieldStrong => &[Guard],
-        Up::AreaWide | Up::AreaKnock => &[Area],
-        Up::SlowWide | Up::SlowLong => &[Slow],
+        Up::Reach | Up::ShotPierce | Up::ShotRange | Up::ThrowFar | Up::ShotStrong | Up::ShotQuick | Up::ShotVolley => &[Range],
+        Up::Speed | Up::DashLong | Up::DashTwice | Up::ThrowQuick | Up::DashStrong | Up::DashQuick | Up::DashWide => &[Move],
+        Up::Stand | Up::ShieldStrong | Up::ShieldWide | Up::ShieldLong | Up::ShieldQuick | Up::ShieldReflect => &[Guard],
+        Up::AreaWide | Up::AreaKnock | Up::ThrowWide | Up::ThrowStrong | Up::AreaStrong | Up::AreaQuick | Up::AreaPull => &[Area],
+        Up::SlowWide | Up::SlowLong | Up::ThrowSlow | Up::SlowQuick | Up::SlowHit | Up::SlowDeep => &[Slow],
+        Up::HealStrong | Up::HealWide | Up::HealLow | Up::HealWork | Up::HealQuick => &[Heal],
         _ => &[],
     }
 }
 
 pub fn is_combo(u: Up) -> bool {
-    matches!(u, Up::StickyWave | Up::StickyTrail | Up::SlowingShot)
+    matches!(
+        u,
+        Up::StickyWave | Up::StickyTrail | Up::SlowingShot | Up::DashShield | Up::ShieldHeals | Up::AreaFar | Up::DashSweep | Up::DashHeals | Up::ShieldKnock
+    )
 }
 
 /// Какие две темы должны быть развиты, чтобы сочетание стало доступно.
@@ -96,6 +168,12 @@ pub fn combo_themes(u: Up) -> Option<(Theme, Theme)> {
         Up::StickyWave => Some((Theme::Slow, Theme::Area)),
         Up::StickyTrail => Some((Theme::Slow, Theme::Move)),
         Up::SlowingShot => Some((Theme::Range, Theme::Slow)),
+        Up::DashShield => Some((Theme::Guard, Theme::Move)),
+        Up::ShieldHeals => Some((Theme::Guard, Theme::Heal)),
+        Up::AreaFar => Some((Theme::Area, Theme::Range)),
+        Up::DashSweep => Some((Theme::Move, Theme::Area)),
+        Up::DashHeals => Some((Theme::Heal, Theme::Move)),
+        Up::ShieldKnock => Some((Theme::Guard, Theme::Area)),
         _ => None,
     }
 }
@@ -103,11 +181,13 @@ pub fn combo_themes(u: Up) -> Option<(Theme, Theme)> {
 /// Способность, без которой улучшение карте не нужно.
 pub fn ability(u: Up) -> Option<Action> {
     match u {
-        Up::ShotPierce | Up::ShotRange | Up::SlowingShot => Some(Action::Shot),
-        Up::AreaWide | Up::AreaKnock | Up::StickyWave => Some(Action::Area),
-        Up::DashLong | Up::DashTwice | Up::StickyTrail => Some(Action::Dash),
-        Up::SlowWide | Up::SlowLong => Some(Action::Slow),
-        Up::ShieldStrong => Some(Action::Shield),
+        Up::ShotPierce | Up::ShotRange | Up::SlowingShot | Up::ShotStrong | Up::ShotQuick | Up::ShotVolley => Some(Action::Shot),
+        Up::AreaWide | Up::AreaKnock | Up::StickyWave | Up::AreaStrong | Up::AreaQuick | Up::AreaPull | Up::AreaFar => Some(Action::Area),
+        Up::DashLong | Up::DashTwice | Up::StickyTrail | Up::DashStrong | Up::DashQuick | Up::DashWide | Up::DashShield | Up::DashSweep | Up::DashHeals => Some(Action::Dash),
+        Up::SlowWide | Up::SlowLong | Up::SlowQuick | Up::SlowHit | Up::SlowDeep => Some(Action::Slow),
+        Up::ShieldStrong | Up::ShieldWide | Up::ShieldLong | Up::ShieldQuick | Up::ShieldReflect | Up::ShieldHeals | Up::ShieldKnock => Some(Action::Shield),
+        Up::ThrowWide | Up::ThrowStrong | Up::ThrowSlow | Up::ThrowFar | Up::ThrowQuick => Some(Action::Throw),
+        Up::HealStrong | Up::HealWide | Up::HealLow | Up::HealWork | Up::HealQuick => Some(Action::Heal),
         _ => None,
     }
 }
@@ -124,6 +204,26 @@ pub fn requires(u: Up) -> Option<Up> {
         Up::ShotRange => Some(Up::ShotPierce),
         Up::DashLong => Some(Up::Speed),
         Up::DashTwice => Some(Up::DashLong),
+        Up::ShotStrong => Some(Up::ShotPierce),
+        Up::ShotQuick => Some(Up::ShotRange),
+        Up::ShotVolley => Some(Up::ShotStrong),
+        Up::AreaStrong => Some(Up::AreaWide),
+        Up::AreaPull => Some(Up::AreaKnock),
+        Up::AreaQuick => Some(Up::AreaStrong),
+        Up::DashStrong | Up::DashWide => Some(Up::DashLong),
+        Up::DashQuick => Some(Up::DashTwice),
+        Up::SlowQuick => Some(Up::SlowLong),
+        Up::SlowHit => Some(Up::SlowWide),
+        Up::SlowDeep => Some(Up::SlowHit),
+        Up::ShieldWide | Up::ShieldLong => Some(Up::ShieldStrong),
+        Up::ShieldQuick => Some(Up::ShieldLong),
+        Up::ShieldReflect => Some(Up::ShieldWide),
+        Up::ThrowStrong | Up::ThrowSlow => Some(Up::ThrowWide),
+        Up::ThrowFar => Some(Up::ThrowStrong),
+        Up::ThrowQuick => Some(Up::ThrowSlow),
+        Up::HealWide | Up::HealLow => Some(Up::HealStrong),
+        Up::HealWork => Some(Up::HealLow),
+        Up::HealQuick => Some(Up::HealWide),
         _ => None,
     }
 }
@@ -243,6 +343,38 @@ pub fn per_rank(u: Up, g: &crate::balance::UpgradesBalance) -> (i32, &'static st
         Up::StickyWave => (g.sticky_wave_steps, "seconds"),
         Up::StickyTrail => (g.sticky_trail_steps, "seconds"),
         Up::SlowingShot => (g.slowing_shot_steps, "seconds"),
+        Up::DashShield => (g.dash_shield_percent, "percent"),
+        Up::ShieldHeals => (g.shield_heals_percent, "percent"),
+        Up::AreaFar => (g.area_far, "cells"),
+        Up::DashSweep => (g.dash_sweep_percent, "percent"),
+        Up::DashHeals => (g.dash_heals_percent, "percent"),
+        Up::ShieldKnock => (g.shield_knock, "cells"),
+        Up::ShotStrong => (g.shot_strong_percent, "percent"),
+        Up::ShotQuick => (g.shot_quick_cut, "percent"),
+        Up::ShotVolley => (g.shot_volley_percent, "percent"),
+        Up::AreaStrong => (g.area_strong_percent, "percent"),
+        Up::AreaQuick => (g.area_quick_cut, "percent"),
+        Up::AreaPull => (g.area_pull, "cells"),
+        Up::DashStrong => (g.dash_strong_percent, "percent"),
+        Up::DashQuick => (g.dash_quick_cut, "percent"),
+        Up::DashWide => (g.dash_wide_percent, "percent"),
+        Up::SlowQuick => (g.slow_quick_cut, "percent"),
+        Up::SlowHit => (g.slow_hit_percent, "percent"),
+        Up::SlowDeep => (g.slow_deep_percent, "percent"),
+        Up::ShieldWide => (g.shield_wide_percent, "percent"),
+        Up::ShieldLong => (g.shield_long_percent, "percent"),
+        Up::ShieldQuick => (g.shield_quick_cut, "percent"),
+        Up::ShieldReflect => (g.shield_reflect_percent, "percent"),
+        Up::ThrowWide => (g.throw_wide_percent, "percent"),
+        Up::ThrowStrong => (g.throw_strong_percent, "percent"),
+        Up::ThrowSlow => (g.throw_slow_steps, "seconds"),
+        Up::ThrowFar => (g.throw_far_percent, "percent"),
+        Up::ThrowQuick => (g.throw_quick_cut, "percent"),
+        Up::HealStrong => (g.heal_strong_percent, "percent"),
+        Up::HealWide => (g.heal_wide_percent, "percent"),
+        Up::HealLow => (g.heal_low_percent, "percent"),
+        Up::HealWork => (g.heal_work_percent, "percent"),
+        Up::HealQuick => (g.heal_quick_cut, "percent"),
     }
 }
 

@@ -9,7 +9,7 @@
 // местами страницы: на странице работы, байки и на главной блоки спрашивают
 // одно и то же, и четыре одинаковых запроса за полкой были бы лишними.
 import { api } from '$lib/api';
-import type { DefenceWork } from '$lib/defence/types';
+import type { DefenceWork, WeaponStat } from '$lib/defence/types';
 import type { BattleCard, BattleChallenge, BattleFrame, GazetteLeaf } from '$lib/types/api';
 
 export interface World {
@@ -94,6 +94,8 @@ export interface DefenceWorks {
   works: DefenceWork[];
   /** Побитые вредители читателя: вид и число. */
   bestiary: [string, number][];
+  /** Оружие читателя: любимое первым. */
+  weaponStats: WeaponStat[];
 }
 
 const defenceKept = new Map<string, { at: number; read: Promise<DefenceWorks> }>();
@@ -107,8 +109,8 @@ export function loadDefenceWorks(token?: string | null): Promise<DefenceWorks> {
   if (kept && Date.now() - kept.at < KEEP_MS) return kept.read;
   const read = api
     .getDefenceHome(token)
-    .then((h) => ({ enabled: h.enabled, works: h.works, bestiary: h.bestiary ?? [] }))
-    .catch(() => ({ enabled: false, works: [], bestiary: [] }) as DefenceWorks);
+    .then((h) => ({ enabled: h.enabled, works: h.works, bestiary: h.bestiary ?? [], weaponStats: h.weaponStats ?? [] }))
+    .catch(() => ({ enabled: false, works: [], bestiary: [], weaponStats: [] }) as DefenceWorks);
   defenceKept.set(key, { at: Date.now(), read });
   return read;
 }

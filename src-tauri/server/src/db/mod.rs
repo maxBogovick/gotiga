@@ -5,6 +5,7 @@ use sqlx::{PgPool, Postgres, QueryBuilder};
 use uuid::Uuid;
 
 pub mod defence;
+pub mod defence_protocol;
 mod digest;
 mod insights;
 mod jobs;

@@ -9,7 +9,7 @@
   import { authStore } from '$lib/stores/auth.svelte';
   import { userDesk } from '$lib/stores/user-desk.svelte';
   import { loadDefenceWorks, defenceHref, type DefenceWorks } from '$lib/world';
-  import { PEST_KEY } from '$lib/defence/ui/view';
+  import { PEST_KEY, weaponKey } from '$lib/defence/ui/view';
   import type { PestKind } from '$lib/defence/engine';
   import type { FigurineListItem } from '$lib/types/api';
 
@@ -28,7 +28,7 @@
       .catch(() => {});
   });
 
-  let won = $derived((found?.works ?? []).filter((w) => w.won || w.wonHard || w.bestEndless));
+  let won = $derived((found?.works ?? []).filter((w) => w.won || w.wonHard || w.bestEndless || w.bestStars || w.bestHardStars || w.bestHardWaves));
 </script>
 
 <svelte:head>
@@ -41,6 +41,18 @@
   <p class="meta bestiary">
     {$t('profileDefendedPests')}:
     {found.bestiary.map(([k, n]) => `${PEST_KEY[k as PestKind] ? $t(PEST_KEY[k as PestKind]) : k} ${n}`).join(' · ')}
+  </p>
+{/if}
+
+{#if found && found.weaponStats.length}
+  {@const fav = found.weaponStats[0]}
+  <p class="meta bestiary">
+    {$t('profileDefendedWeapons')}:
+    {$t('profileDefendedFavourite').replace('{name}', $t(weaponKey(fav.kind)))}
+    ·
+    {found.weaponStats
+      .map((w) => $t('profileDefendedWeaponLine').replace('{name}', $t(weaponKey(w.kind))).replace('{k}', String(w.kills)).replace('{d}', String(w.bestDamage)))
+      .join(' · ')}
   </p>
 {/if}
 
@@ -71,6 +83,9 @@
             >{item?.name ?? w.figurineId}</a
           >
           <p class="meta">{w.wonHard ? $t('worldDefenceWonHard') : w.won ? $t('worldDefenceWon') : ''}</p>
+          {#if w.bestStars}<p class="meta">{$t('profileDefendedStars').replace('{n}', String(w.bestStars))}</p>{/if}
+          {#if w.bestHardWaves}<p class="meta">{$t('profileDefendedHardWaves').replace('{n}', String(w.bestHardWaves))}</p>{/if}
+          {#if w.bestHardStars}<p class="meta">{$t('profileDefendedHardStars').replace('{n}', String(w.bestHardStars))}</p>{/if}
           {#if w.bestEndless}<p class="meta">{$t('profileDefendedEndless').replace('{n}', String(w.bestEndless))}</p>{/if}
           <p class="meta">
             <a class="again" href={defenceHref(w.figurineId)} onclick={() => interact('world_link', 'profile_to_defence')}

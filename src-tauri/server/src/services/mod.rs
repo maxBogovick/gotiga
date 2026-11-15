@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 mod ask;
 mod defence;
+mod defence_protocol;
 mod digest;
 mod site_search;
 mod insights;
@@ -33,6 +34,7 @@ pub use translations_parts::{SectionImport, SectionMissing, TranslationSectionCo
 pub use translations::{MissingTranslations, TranslationImport, TranslationImportReport};
 pub use insights::{BattleReport, BehaviourReport, HealthReport, PipelineHealth};
 pub use jobs::JobStatus;
+pub use defence_protocol::{BATCH_MAX_FOR_TESTS, ProtocolBatchRequest, ProtocolBotRunRequest, ProtocolOneByOneDto, ProtocolRecordsDto, ProtocolRecordsQuery, ProtocolReportDto, ProtocolRunDto};
 
 #[derive(Clone)]
 pub struct AppService {

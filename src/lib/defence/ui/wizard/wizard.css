@@ -1,0 +1,205 @@
+/* Мастер начала партии «Обороны работы»: окно-книга на затемнённой комнате.
+   Класс `.wiz` на оболочке. Книга одной высоты, страница сайта не прокручивается;
+   внутри окна прокручивается только сетка карт и список работ, если их много. */
+.wiz { max-width: 76rem; margin: 0 auto; padding: 0.8rem 1rem calc(2rem + var(--section-bar-h, 0px)); color: #34251c; }
+.wiz .door { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 0.8rem; }
+.wiz .back { color: #6f3b24; font-size: 0.9rem; text-decoration: underline; text-underline-offset: 3px; }
+.wiz .quiet { color: #6f3b24; }
+.wiz .fault { color: #b0392b; }
+
+/* Комната */
+.wiz .room {
+  position: relative; overflow: hidden; border-radius: 0.5rem; background: #2b1e17 center / cover no-repeat;
+  padding: 2.6rem clamp(0.5rem, 3vw, 2.2rem) 1.4rem;
+}
+.wiz .room::before { content: ''; position: absolute; inset: 0; background: rgba(28, 18, 12, 0.72); }
+.wiz .room-work {
+  position: absolute; left: 50%; top: 50%; width: min(26rem, 48vw); aspect-ratio: 1; transform: translate(-50%, -50%);
+  background: center / cover no-repeat; border-radius: 50%; opacity: 0.22; filter: blur(2px) saturate(0.7); transition: background-image 0.3s;
+}
+
+/* Книга */
+.wiz .bk {
+  position: relative; display: grid; grid-template-columns: 1fr 1fr; max-width: 62rem; margin: 0 auto;
+  height: clamp(36rem, calc(100dvh - 21rem), 42rem); background: #f8f1e7; border: 2px solid #6f3b24; border-radius: 0.4rem;
+  box-shadow: 0 0 0 4px #3b2a20, 0 1.5rem 3rem rgba(0, 0, 0, 0.5);
+}
+.wiz .bk::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: #d8c6b1; z-index: 1; }
+.wiz .pg { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 0.45rem; padding: 2.3rem 1.6rem 4.2rem; overflow-y: auto; scrollbar-width: thin; animation: wiz-page 0.28s ease both; }
+.wiz .pg.right { animation-delay: 0.05s; }
+.wiz .kicker { position: absolute; top: 0.8rem; left: 1.6rem; margin: 0; font: inherit; font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase; color: #8a6a55; z-index: 2; }
+.wiz h2 { font-family: Georgia, 'Fraunces', serif; font-size: 1.7rem; font-weight: 400; margin: 0; line-height: 1.15; }
+.wiz h3 { font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase; color: #6f3b24; margin: 0.35rem 0 0.1rem; font-weight: 400; }
+.wiz .sub { margin: 0; font-size: 0.92rem; line-height: 1.5; color: #6f3b24; }
+.wiz .note { margin: 0; font-size: 0.82rem; color: #6f3b24; }
+.wiz .note a { color: #c65f3c; }
+
+/* Закладки шагов */
+.wiz .rib { position: absolute; bottom: calc(100% + 2px); left: 1.6rem; z-index: 3; display: flex; gap: 0.35rem; list-style: none; margin: 0; padding: 0; }
+.wiz .rib button {
+  font: inherit; font-size: 0.78rem; padding: 0.38rem 0.8rem; background: #e9d9c3; border: 1px solid #6f3b24; border-bottom: 0; border-radius: 0.25rem 0.25rem 0 0;
+  color: #6f3b24; cursor: pointer; letter-spacing: 0.04em;
+}
+.wiz .rib .now button { background: #c65f3c; color: #f8f1e7; border-color: #c65f3c; }
+.wiz .rib .past button { background: #d8c0a2; }
+.wiz .rib button:disabled { opacity: 0.45; cursor: not-allowed; }
+.wiz .rib button:focus-visible, .wiz .btn:focus-visible, .wiz .card:focus-visible, .wiz .ico:focus-visible, .wiz .mini:focus-visible { outline: 3px solid #c65f3c; outline-offset: 2px; }
+
+/* Нижние кнопки: под правой страницей */
+.wiz .nav { position: absolute; bottom: 1rem; left: calc(50% + 1.6rem); right: 1.6rem; display: flex; justify-content: space-between; gap: 0.6rem; z-index: 3; }
+.wiz .btn { padding: 0.55rem 1.3rem; font-family: Georgia, 'Fraunces', serif; font-size: 1.02rem; border: 2px solid #6f3b24; background: #fffaf2; color: #6f3b24; cursor: pointer; }
+.wiz .btn.primary { background: #6f3b24; color: #f8f1e7; }
+.wiz .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* Сцена на левой странице: работа крупно */
+.wiz .scene { flex: 1; min-height: 6rem; border: 2px solid #d8c6b1; background: #e4d6bf center / cover no-repeat; position: relative; }
+.wiz .scene.contain { background-size: contain; }
+.wiz .scene .stamp { position: absolute; right: 0.5rem; top: 0.5rem; animation: wiz-stamp 0.28s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+.wiz dl { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: 0.4rem 1rem; }
+.wiz dl.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wiz dt { font-size: 0.68rem; letter-spacing: 0.08em; text-transform: uppercase; color: #6f3b24; }
+.wiz dd { margin: 0; font-size: 0.95rem; }
+
+/* Карточки выбора (режим, работа) */
+.wiz .row { display: flex; gap: 0.6rem; }
+.wiz .row > * { flex: 1; min-width: 0; }
+.wiz .card {
+  display: flex; flex-direction: column; gap: 0.15rem; padding: 0.6rem 0.75rem; text-align: left; position: relative;
+  background: #fffaf2; border: 2px solid #d8c6b1; border-radius: 0.25rem; font: inherit; color: inherit; cursor: pointer;
+}
+.wiz .card strong { font-family: Georgia, 'Fraunces', serif; font-size: 1.05rem; font-weight: 400; }
+.wiz .card small { font-size: 0.76rem; color: #6f3b24; line-height: 1.3; }
+.wiz .card:hover:not(:disabled) { border-color: #c65f3c; }
+.wiz .card.on { border-color: #c65f3c; background: #f6e6d6; }
+.wiz .card.hardcard.on { border-color: #6f3b24; background: #ecd5c4; }
+.wiz .card:disabled { cursor: not-allowed; filter: grayscale(0.85); opacity: 0.6; }
+.wiz .stamp { pointer-events: none; }
+.wiz .card .stamp { position: absolute; right: 0.4rem; top: 0.4rem; animation: wiz-stamp 0.28s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+.wiz .chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.wiz .mini { padding: 0.3rem 0.65rem; background: #fffaf2; border: 1px solid #d8c6b1; font: inherit; font-size: 0.8rem; color: inherit; cursor: pointer; border-radius: 0.2rem; }
+.wiz .mini:hover:not(:disabled) { border-color: #c65f3c; }
+.wiz .mini.on { border-color: #c65f3c; background: #f6e6d6; }
+.wiz .mini:disabled { opacity: 0.5; cursor: not-allowed; }
+.wiz .lock { font-size: 0.7rem; letter-spacing: 0.04em; text-transform: uppercase; color: #8a6a55; }
+
+/* Работы: плитки с картинкой, прокрутка внутри */
+.wiz .works { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 0.6rem; margin: 0; padding: 0.2rem; list-style: none; overflow: auto; min-height: 0; flex: 1; align-content: start; }
+.wiz .work { width: 100%; padding: 0; overflow: hidden; background: #fffaf2; border: 2px solid #d8c6b1; text-align: left; font: inherit; color: inherit; cursor: pointer; position: relative; }
+.wiz .work:hover:not(:disabled) { border-color: #c65f3c; }
+.wiz .work.on { border-color: #c65f3c; background: #f6e6d6; }
+.wiz .work:disabled { filter: grayscale(0.85); opacity: 0.55; cursor: not-allowed; }
+.wiz .work .pic { display: block; aspect-ratio: 1; background: #e4d6bf center / cover no-repeat; }
+.wiz .work .cap { display: grid; padding: 0.35rem 0.5rem; font-size: 0.8rem; }
+.wiz .work .cap small { color: #6f3b24; font-size: 0.7rem; }
+.wiz .work .stamp { position: absolute; right: 0.3rem; top: 0.3rem; animation: wiz-stamp 0.28s ease both; }
+
+/* Отряд: значки */
+.wiz .slots { display: flex; gap: 0.7rem; }
+.wiz .slot { flex: 1; min-width: 0; display: grid; gap: 0.25rem; justify-items: center; text-align: center; }
+.wiz .slot .role { padding: 0.08rem 0.5rem; background: #c65f3c; color: #f8f1e7; font-size: 0.68rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.wiz .slot .role.helper { background: #6f3b24; }
+.wiz .slot .nm { font-size: 0.78rem; min-height: 1.1em; }
+.wiz .slot .ico { width: 100%; max-width: 4.6rem; }
+.wiz .slot.empty .ico { border-style: dashed; background: transparent; cursor: default; }
+.wiz .slot .acts { display: flex; gap: 0.25rem; }
+.wiz .sizes { display: flex; gap: 0.4rem; align-items: center; }
+.wiz .sizes .mini { min-width: 2.2rem; }
+.wiz .tools { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.wiz .pool { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.2rem, 1fr)); gap: 0.5rem; list-style: none; margin: 0; padding: 0.25rem; overflow: auto; min-height: 0; flex: 1; align-content: start; }
+.wiz .ico {
+  position: relative; display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 2px solid #d8c6b1; background: #e4d6bf center / cover no-repeat;
+  cursor: pointer; font: inherit; color: #6f3b24; overflow: hidden;
+}
+.wiz .ico:hover:not(.dim) { border-color: #c65f3c; transform: translateY(-2px); }
+.wiz .ico { transition: transform 0.12s, border-color 0.12s; }
+.wiz .ico.on { border-color: #c65f3c; box-shadow: 0 0 0 2px #c65f3c; }
+.wiz .ico.dim { opacity: 0.45; }
+.wiz .ico .n { position: absolute; left: 0.2rem; top: 0.2rem; min-width: 1.1rem; padding: 0 0.25rem; background: #c65f3c; color: #f8f1e7; font-size: 0.7rem; line-height: 1.1rem; text-align: center; }
+.wiz .ico .tag { position: absolute; left: 0.2rem; bottom: 0.2rem; padding: 0 0.3rem; background: rgba(43, 30, 23, 0.78); color: #f8f1e7; font-size: 0.65rem; line-height: 1.05rem; }
+.wiz .ico .lv { position: absolute; right: 0.2rem; bottom: 0.2rem; padding: 0 0.3rem; background: rgba(43, 30, 23, 0.78); color: #f8f1e7; font-size: 0.65rem; line-height: 1.05rem; }
+.wiz .ico .ini { display: grid; place-items: center; height: 100%; font-family: Georgia, serif; font-size: 1.4rem; }
+.wiz .bonuses { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem; font-size: 0.76rem; }
+.wiz .bonuses li { padding: 0.2rem 0.5rem; border: 1px solid #d8c6b1; background: #fffaf2; }
+.wiz .bonuses li.off { opacity: 0.45; }
+.wiz .bonuses li.on { border-color: #5f8a3a; }
+.wiz .keys { margin: 0; padding-left: 1.1rem; line-height: 1.55; font-size: 0.9rem; }
+.wiz .resume-actions { display: grid; gap: 0.7rem; margin-top: 0.5rem; }
+
+/* Окно с описанием карты */
+.tip {
+  position: fixed; z-index: 70; width: min(19rem, calc(100vw - 1rem)); padding: 0.8rem 0.9rem; display: grid; gap: 0.35rem; pointer-events: none;
+  background: #fffaf2; border: 2px solid #6f3b24; border-radius: 0.3rem; color: #34251c; box-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.35);
+  font-family: Inter, system-ui, sans-serif; animation: wiz-fade 0.12s ease both;
+}
+.tip-head { display: flex; gap: 0.6rem; align-items: center; }
+.tip-head img { width: 3.6rem; height: 3.6rem; object-fit: cover; border: 1px solid #d8c6b1; flex: none; }
+.tip-head div { display: grid; gap: 0.05rem; min-width: 0; }
+.tip-head strong { font-family: Georgia, 'Fraunces', serif; font-size: 1.1rem; font-weight: 400; }
+.tip-head span { font-size: 0.74rem; color: #6f3b24; }
+.tip p { margin: 0; font-size: 0.8rem; line-height: 1.4; }
+.tip-stats { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.3rem; }
+.tip-stats li { display: grid; text-align: center; padding: 0.25rem 0.1rem; border: 1px solid #d8c6b1; background: #f8f1e7; font-size: 0.66rem; color: #6f3b24; }
+.tip-stats b { font-size: 1rem; color: #34251c; font-weight: 400; font-family: Georgia, serif; }
+.tip .tip-h { font-size: 0.66rem; letter-spacing: 0.1em; text-transform: uppercase; color: #6f3b24; margin-top: 0.2rem; }
+.tip-abil { margin: 0; padding-left: 1.1rem; font-size: 0.82rem; line-height: 1.4; }
+.tip .tip-effect { color: #6f3b24; font-size: 0.76rem; }
+.tip .tip-q { color: #6f3b24; font-size: 0.76rem; }
+.tip .tip-gain { color: #3b6d11; font-size: 0.78rem; }
+
+@keyframes wiz-page { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes wiz-stamp { from { opacity: 0; transform: scale(1.7) rotate(-8deg); } to { opacity: 1; transform: none; } }
+@keyframes wiz-fade { from { opacity: 0; } to { opacity: 1; } }
+.wiz-curtain { position: fixed; inset: 0; z-index: 80; background: #1c120c; animation: wiz-fade 0.45s ease both; display: grid; place-items: center; color: #f8f1e7; font-family: Georgia, 'Fraunces', serif; font-size: 1.4rem; }
+
+/* Узкий экран: страницы одна под другой, высота по содержимому */
+@media (max-width: 52rem) {
+  .wiz .bk { grid-template-columns: 1fr; height: auto; }
+  .wiz .bk::before { display: none; }
+  .wiz .pg { padding: 2.2rem 1rem 1rem; }
+  .wiz .pg.left { padding-bottom: 0.4rem; }
+  .wiz .scene { min-height: 9rem; flex: none; height: 9rem; }
+  .wiz .nav { position: sticky; bottom: var(--section-bar-h, 0px); left: auto; right: auto; padding: 0.7rem 1rem; background: #f8f1e7; border-top: 1px solid #d8c6b1; }
+  .wiz .rib { left: 0.6rem; right: 0.6rem; flex-wrap: wrap; }
+  .wiz .rib .t { display: none; }
+  .wiz .rib .now .t { display: inline; }
+  .wiz .pool, .wiz .works { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wiz .pg, .wiz .card .stamp, .wiz .scene .stamp, .wiz .work .stamp, .tip, .wiz-curtain { animation: none; }
+  .wiz .ico { transition: none; }
+}
+
+/* Кубик: отдельная кнопка, не похожая на условия */
+.wiz .dice {
+  align-self: flex-start; display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.4rem 0.9rem; background: transparent;
+  border: 2px dashed #6f3b24; border-radius: 0.3rem; color: #6f3b24; font: inherit; font-size: 0.85rem; cursor: pointer;
+}
+.wiz .dice:hover:not(:disabled) { background: #f6e6d6; }
+.wiz .dice:disabled { opacity: 0.5; cursor: not-allowed; }
+.wiz .dice:focus-visible { outline: 3px solid #c65f3c; outline-offset: 2px; }
+.wiz .cond-text { margin: 0; }
+.wiz .cond-text.reserve { min-height: 2.4em; }
+
+/* Отряд: выбранный слот и кнопка слота */
+.wiz .slotbtn { width: 100%; max-width: 4.6rem; padding: 0; background: none; border: 0; cursor: pointer; }
+.wiz .slotbtn .ico { max-width: none; pointer-events: none; }
+.wiz .slotbtn:focus-visible { outline: 3px solid #c65f3c; outline-offset: 2px; }
+.wiz .slot.active .ico { border-color: #c65f3c; box-shadow: 0 0 0 3px rgba(198, 95, 60, 0.35); animation: wiz-pulse 1.6s ease-in-out infinite; }
+.wiz .slot.empty .ico { border-style: dashed; background: rgba(228, 214, 191, 0.5); }
+@keyframes wiz-pulse { 50% { box-shadow: 0 0 0 5px rgba(198, 95, 60, 0.15); } }
+@media (prefers-reduced-motion: reduce) { .wiz .slot.active .ico { animation: none; } }
+
+/* Готово: бейджи на картинке работы и портреты отряда */
+.wiz .scene .badges { position: absolute; left: 0.5rem; right: 0.5rem; bottom: 0.5rem; display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.wiz .scene .badges span { padding: 0.15rem 0.55rem; background: rgba(43, 30, 23, 0.82); color: #f8f1e7; font-size: 0.76rem; letter-spacing: 0.04em; }
+.wiz .crew { display: grid; grid-template-columns: 1.35fr 1fr 1fr; gap: 0.6rem; list-style: none; margin: 0; padding: 0; align-items: start; }
+.wiz .crew li { display: grid; gap: 0.2rem; justify-items: center; text-align: center; min-width: 0; }
+.wiz .crew .portrait { width: 100%; aspect-ratio: 1; border: 2px solid #d8c6b1; background: #e4d6bf center / cover no-repeat; display: block; }
+.wiz .crew .hero .portrait { border-color: #c65f3c; }
+.wiz .crew b { font-family: Georgia, 'Fraunces', serif; font-weight: 400; font-size: 0.9rem; line-height: 1.15; }
+.wiz .crew small { font-size: 0.7rem; color: #6f3b24; }
+.wiz .crew .role { padding: 0.06rem 0.5rem; background: #c65f3c; color: #f8f1e7; font-size: 0.66rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.wiz .crew .role.helper { background: #6f3b24; }
+.wiz .keyline { margin-top: auto; }
+
+.wiz .pg > :not(.scene):not(.pool):not(.works) { flex-shrink: 0; }

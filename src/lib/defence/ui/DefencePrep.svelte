@@ -1,10 +1,13 @@
 <script lang="ts">
+  import MusicVolume from '$lib/defence/ui/MusicVolume.svelte';
   /** Экран «Подготовка» между волнами: вкладки «Магазин», «Дерево улучшений»,
    *  «Земли», «Услуги» и боковая колонка (отряд, что придёт, конец партии).
    *  Состояние партии приходит пропсами, любое действие — колбэком страницы:
    *  сервер и движок вызывает только она. */
   import { t, lang } from '$lib/i18n';
+  import { TIER_COLOR, tierOf } from '$lib/defence/weaponfx';
   import BattleCardFace from '$lib/components/BattleCard.svelte';
+  import WorkMarks from './WorkMarks.svelte';
   import type { BattleCard, BattleFrame } from '$lib/types/api';
   import type {
     Catalog,
@@ -18,13 +21,15 @@
     PestKind,
     OfferKind,
     Up,
+    WeaponKind,
   } from '$lib/defence/engine';
-  import DefenceTree from './DefenceTree.svelte';
   import DefenceUpgrades from './DefenceUpgrades.svelte';
   import LifeBar from './LifeBar.svelte';
-  import { BONUS_KEY, BONUS_TEXT_KEY, LANDS, LAND_KEY, LAND_TEXT_KEY, LOCKED_LANDS, REWARD_KEY, cardTitle, groupLine, hpColor, itemKey, itemTextKey, type PrepTab } from './view';
+  import { BONUS_KEY, BONUS_TEXT_KEY, LANDS, LAND_KEY, LAND_TEXT_KEY, LOCKED_LANDS, REWARD_KEY, byKind, cardTitle, groupLine, hpColor, kindLine, itemKey, itemTextKey, weaponKey, weaponTextKey, TIER_KEY, type PrepTab } from './view';
 
   let {
+    workImageSrc,
+    markSeed,
     game,
     run,
     catalog,
@@ -38,17 +43,13 @@
     giveUpArmed,
     levelOf,
     tab = $bindable('shop'),
-    treeSlot = $bindable(0),
-    treeStep = $bindable(null),
+    upgradeSlot = $bindable(0),
     replacing = $bindable(null),
     onback,
     onleave,
     onnext,
     ongiveup,
     onbuy,
-    onupgrade,
-    onboost,
-    onfinish,
     onretake,
     onmore,
     onremove,
@@ -57,11 +58,15 @@
     onfreeup,
     ontakeup,
     onmoreups,
+    onremoveup,
     upgradesOpen,
+    weaponValue,
     onplace,
     onsend,
     onreplace,
   }: {
+    workImageSrc: string | undefined;
+    markSeed: number;
     game: DefenceState;
     run: DefenceRun;
     catalog: Catalog | null;
@@ -79,8 +84,7 @@
     giveUpArmed: boolean;
     levelOf: (cardId: string) => DefenceCardLevel | undefined;
     tab: PrepTab;
-    treeSlot: number;
-    treeStep: [number, number] | null;
+    upgradeSlot: number;
     /** Место помощника, которого заменяют; `null` — замена не начата. */
     replacing: number | null;
     /** «К итогу волны» (после волны) . */
@@ -91,10 +95,7 @@
     ongiveup: () => void;
     /** Номер в `game.shop`. */
     onbuy: (i: number) => void;
-    onupgrade: (slot: number, branch: number) => Promise<void>;
-    onboost: (slot: number) => void;
-    onfinish: (slot: number, branch: number, pick: number) => Promise<void>;
-    onretake: (slot: number, branch: number) => Promise<void>;
+    onretake: (slot: number) => Promise<void>;
     onmore: (of: OfferKind) => void;
     onremove: (of: OfferKind, index: number) => void;
     onsell: (index: number) => void;
@@ -102,7 +103,10 @@
     onfreeup: (slot: number, up: Up) => Promise<void>;
     ontakeup: (slot: number, up: Up) => Promise<void>;
     onmoreups: (slot: number) => Promise<void>;
+    onremoveup: (slot: number, index: number) => Promise<void>;
     upgradesOpen: (slot: number) => Up[];
+    /** Сколько пыли даст продажа оружия из слота (движок). */
+    weaponValue: (slot: number, index: number) => number;
     onplace: (kind: LandKind) => void;
     onsend: (cmd: DefenceCommand) => void;
     onreplace: (cardId: string) => void;
@@ -110,6 +114,8 @@
 
   /** Какой вредитель, которого предмет бьёт сильнее; для пометки «пригодится». */
   const ITEM_PEST: Partial<Record<Item, PestKind>> = { mothNet: 'moth', mouseBane: 'mouse', sponge: 'damp', curtain: 'sunbeam', catBell: 'cat' };
+  /** Расписание следующей волны; в харде — по виду вредителя, без сторон и времени. */
+  const comingRows = $derived(game.hard ? byKind(coming) : coming);
   /** Вредители, которые выйдут в следующей волне. */
   const nextKinds = $derived(new Set(coming.map((g) => g.kind)));
   /** Предметы «Магазина»: те, что пригодятся в следующей волне, первыми; номер — как в `game.shop`. */
@@ -119,13 +125,43 @@
       .sort((a, b) => Number(b.hot) - Number(a.hot)),
   );
 
+  /** Оружие: карта, для которой смотрим слоты и покупаем; по умолчанию та, которую ведёт игрок. */
+  let armsPick = $state<number | null>(null);
+  const armsSlot = $derived(armsPick ?? game.control);
+  const armsCard = $derived(game.squad[armsSlot] ?? game.squad[0]);
+  const armsHeld = $derived(armsCard?.weapons ?? []);
+  const armsSlots = $derived(armsCard?.card.weaponSlots || catalog?.weaponSlots || 2);
+  /** Какое найденное оружие продастся ради покупки: то же самое, а иначе самое слабое (ступень, уровень, заряды). */
+  function armsReplace(kind: WeaponKind): number | null {
+    const same = armsHeld.findIndex((h) => h.kind === kind);
+    if (same >= 0) return armsHeld[same].bought ? null : same;
+    if (armsHeld.length < armsSlots) return null;
+    let worst = -1;
+    armsHeld.forEach((h, i) => {
+      if (h.bought) return;
+      const w = worst < 0 ? null : armsHeld[worst];
+      if (!w || tierOf(h.kind) < tierOf(w.kind) || (tierOf(h.kind) === tierOf(w.kind) && (h.level < w.level || (h.level === w.level && h.charges < w.charges)))) worst = i;
+    });
+    return worst >= 0 ? worst : null;
+  }
+  function armsWhy(kind: WeaponKind, price: number, sealed: boolean, from: number): string | null {
+    if (sealed && !game.unlockedWeapons?.includes(kind)) return $t('defenceArmsSealed');
+    if (game.wave < from) return $t('defenceArmsFromWave').replace('{n}', String(from + 1));
+    const swap = armsReplace(kind);
+    if (armsHeld.some((h) => h.kind === kind && h.bought)) return $t('defenceArmsHave');
+    if (armsHeld.length >= armsSlots && swap === null) return $t('defenceArmsNoSlot');
+    const back = swap === null ? 0 : weaponValue(armsSlot, swap);
+    if (game.dust + back < price) return $t('defenceNoDust');
+    return null;
+  }
+
   function landOpen(kind: LandKind) {
     return !LOCKED_LANDS.includes(kind) || game.unlockedLands.includes(kind);
   }
 
   const morePrice = $derived((catalog?.more ?? 12) + (catalog?.moreStep ?? 8) * (game.moreUsed ?? 0));
   const removeLeft = $derived(
-    Math.max(0, (catalog?.removeMax ?? 3) - (game.bannedRewards?.length ?? 0) - (game.bannedItems?.length ?? 0)),
+    Math.max(0, (catalog?.removeMax ?? 3) - (game.bannedRewards?.length ?? 0) - (game.bannedItems?.length ?? 0) - game.squad.reduce((n, c) => n + (c.banned?.length ?? 0), 0)),
   );
   /** Предметы, которые нельзя продать: меняют не только числа. */
   const NOT_SOLD: Item[] = ['workArmor', 'extraLand'];
@@ -134,9 +170,52 @@
   const repairPrice = $derived(catalog ? catalog.repair + catalog.repairStep * game.repairs : 0);
   const healPrice = $derived(catalog?.heal ?? 0);
   const replacePrice = $derived(catalog?.replace ?? 0);
+  const workLost = $derived(Math.max(0, game.work.maxHp - game.work.hp));
+  /** Сколько починок до полного здоровья и сколько пыли они стоят вместе (цена растёт с каждой). */
+  const repairPlan = $derived.by(() => {
+    const amount = catalog?.repairAmount ?? 0;
+    if (!catalog || amount <= 0 || workLost === 0) return { count: 0, cost: 0 };
+    const count = Math.ceil(workLost / amount);
+    let cost = 0;
+    for (let i = 0; i < count; i++) cost += catalog.repair + catalog.repairStep * (game.repairs + i);
+    return { count, cost };
+  });
   const anyHurt = $derived(game.squad.some((f) => f.fallen || f.hp < f.maxHp));
   const replaceChoices = $derived(ownCards.filter((c) => !run.squad.includes(c.id)));
 </script>
+
+{#snippet workHealth(full: boolean)}
+  {@const share = Math.max(0, Math.min(1, game.work.hp / game.work.maxHp))}
+  {@const amount = catalog?.repairAmount ?? 0}
+  <div class="workhp" class:full style="--hp:{hpColor(game.work.hp, game.work.maxHp)}">
+    <div class="whead">
+      <span class="wlabel">{$t('defenceWorkHealth')}</span>
+      <span class="wnum"><b>{game.work.hp}</b> / {game.work.maxHp}</span>
+    </div>
+    <div class="wbar" role="meter" aria-label={$t('defenceWorkHealth')} aria-valuemin="0" aria-valuemax={game.work.maxHp} aria-valuenow={game.work.hp}>
+      <span class="wfill" style="width:{share * 100}%"></span>
+      {#if workLost > 0 && amount > 0}
+        <span class="wgain" style="left:{share * 100}%;width:{Math.min(amount, workLost) / game.work.maxHp * 100}%"></span>
+      {/if}
+      {#if amount > 0}
+        {#each Array.from({ length: Math.max(0, Math.ceil(game.work.maxHp / amount) - 1) }, (_, i) => i + 1) as i (i)}
+          <i class="wtick" style="left:{(i * amount / game.work.maxHp) * 100}%"></i>
+        {/each}
+      {/if}
+    </div>
+    <div class="wfoot">
+      {#if workLost === 0}
+        <span class="whole">{$t('defenceWorkWhole')}</span>
+      {:else}
+        <span class="lost">{$t('defenceWorkMissing').replace('{n}', String(workLost))}</span>
+        {#if full}
+          <span>{$t('defenceWorkRepairsToFull').replace('{n}', String(repairPlan.count)).replace('{cost}', String(repairPlan.cost))}</span>
+          {#if game.dust < repairPlan.cost}<em>{$t('defenceWorkRepairShort')}</em>{/if}
+        {/if}
+      {/if}
+    </div>
+  </div>
+{/snippet}
 
 {#snippet nextButton()}
   <button type="button" class="primary nextbtn" disabled={busy} onclick={onnext}>
@@ -152,18 +231,21 @@
       <button type="button" class="link" onclick={onleave}>‹ {$t('defenceLeave')}</button>
     {/if}
     <h2 class="preptitle">{$t('defencePrepareFor').replace('{n}', String(game.wave + 1))}</h2>
+    <MusicVolume />
     <span class="dust big">{$t('defenceDust')}: <strong>{game.dust}</strong></span>
   </header>
-  <div class="prepgrid" class:tree={tab === 'tree'}>
+  <div class="prepgrid" class:upgrades={tab === 'upgrades'}>
     <div class="prepnav" role="tablist">
-      {#each [['shop', 'defenceTabShop'], ['tree', 'defenceTabTree'], ['lands', 'defenceTabLands'], ['services', 'defenceTabServices']] as const as [id, key] (id)}
+      {#each [['shop', 'defenceTabShop'], ['arms', 'defenceTabArms'], ['upgrades', 'defenceTabTree'], ['lands', 'defenceTabLands'], ['services', 'defenceTabServices']] as const as [id, key] (id)}
+        {#if id !== 'arms' || catalog?.weaponsOn}
         <button type="button" role="tab" aria-selected={tab === id} class="navbtn" class:on={tab === id} onclick={() => (tab = id)}>
           <span>{$t(key)}</span>
-          {#if id === 'tree' && game.squad.some((f) => f.points > 0)}<span class="count">{game.squad.reduce((n, f) => n + f.points, 0)}</span>{/if}
+          {#if id === 'upgrades' && game.squad.some((f) => f.points > 0)}<span class="count">{game.squad.reduce((n, f) => n + f.points, 0)}</span>{/if}
           {#if id === 'lands' && game.landPicks > 0}<span class="count">{game.landPicks}</span>{/if}
         </button>
+        {/if}
       {/each}
-      {#if tab === 'tree'}
+      {#if tab === 'upgrades'}
         <div class="navfoot">
           {@render nextButton()}
           <button type="button" class="link danger" onclick={ongiveup}>{giveUpArmed ? $t('defenceGiveUpSure') : $t('defenceGiveUp')}</button>
@@ -215,12 +297,52 @@
             {/each}
           </ul>
         {/if}
-      {:else if tab === 'tree'}
-        {#if game.squad.some((c) => c.card.pool)}
-          <DefenceUpgrades {game} {squadCards} {catalog} {busy} bind:slot={treeSlot} open={upgradesOpen} onpick={onpickup} onfree={onfreeup} ontake={ontakeup} onmore={onmoreups} {onretake} />
-        {:else}
-        <DefenceTree {game} {squadCards} {levelOf} {catalog} {busy} bind:slot={treeSlot} bind:step={treeStep} {onupgrade} {onboost} {onfinish} {onretake} />
-        {/if}
+      {:else if tab === 'arms' && catalog?.weaponsOn}
+        <p class="hint">{$t('defenceArmsText')}</p>
+        <p class="hint">{$t('defenceArmsHint')}</p>
+        <div class="armscards" role="tablist">
+          {#each game.squad as f, i (f.slot)}
+            <button type="button" role="tab" class="navbtn" aria-selected={armsSlot === i} class:on={armsSlot === i} onclick={() => (armsPick = i)}>
+              {$t('defenceArmsFor')} {squadCards[i] ? cardTitle(squadCards[i], $lang) : i + 1}
+              <span class="count">{f.weapons?.length ?? 0}/{f.card.weaponSlots || catalog?.weaponSlots || 2}</span>
+            </button>
+          {/each}
+        </div>
+        <p class="have">{$t('defenceArmsSlots').replace('{n}', String(armsHeld.length)).replace('{m}', String(armsSlots))}</p>
+        <ul class="items bought">
+          {#each armsHeld as h, i (i)}
+            <li>
+              <strong>{$t(weaponKey(h.kind))}</strong>
+              <span>{$t('defenceArmsLevel').replace('{n}', String(h.level))} · {h.bought ? $t('defenceArmsBoughtTag') : $t('defenceArmsFoundTag').replace('{n}', String(h.charges))}</span>
+              <button type="button" class="buy" disabled={busy} onclick={() => onsend({ type: 'sellWeapon', slot: armsSlot, index: i })}>{$t('defenceSell').replace('{n}', String(weaponValue(armsSlot, i)))}</button>
+              {#if !h.bought}
+                <button type="button" class="link" disabled={busy} onclick={() => onsend({ type: 'discardWeapon', slot: armsSlot, index: i })}>{$t('defenceArmsDiscard')}</button>
+              {/if}
+            </li>
+          {/each}
+          {#each Array(Math.max(0, armsSlots - armsHeld.length)) as _, i (i)}
+            <li class="closed"><em>{$t('defenceArmsFree')}</em></li>
+          {/each}
+        </ul>
+        <ul class="items">
+          {#each catalog.weapons as w (w.kind)}
+            {@const why = armsWhy(w.kind, w.price, w.sealed, w.from)}
+            {@const swap = armsReplace(w.kind)}
+            <li class:closed={!!why && why !== $t('defenceNoDust')}>
+              <strong style:border-bottom="3px solid {TIER_COLOR[w.tier] ?? TIER_COLOR[0]}">{$t(weaponKey(w.kind))}</strong>
+              <span class="have">{$t(TIER_KEY[w.tier] ?? TIER_KEY[0])}</span>
+              <span>{$t(weaponTextKey(w.kind))}</span>
+              {#if why}<em>{why}</em>{/if}
+              <button type="button" class="buy" disabled={busy || !!why} onclick={() => onsend({ type: 'buyWeapon', kind: w.kind, slot: armsSlot, ...(swap === null ? {} : { replace: swap }) })}>
+                {swap === null || !armsHeld[swap]
+                  ? $t('defenceBuy').replace('{n}', String(w.price))
+                  : $t('defenceArmsReplace').replace('{n}', String(w.price)).replace('{name}', $t(weaponKey(armsHeld[swap].kind)))}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {:else if tab === 'upgrades'}
+        <DefenceUpgrades {game} {squadCards} {catalog} {busy} bind:slot={upgradeSlot} open={upgradesOpen} onpick={onpickup} onfree={onfreeup} ontake={ontakeup} onmore={onmoreups} onremove={onremoveup} {removeLeft} {onretake} />
       {:else if tab === 'lands'}
         <p class="hint">{$t('defenceLandsText').replace('{n}', String(game.landPicks))}</p>
         <ul class="items">
@@ -238,6 +360,7 @@
           {/each}
         </ul>
       {:else if tab === 'services'}
+        {@render workHealth(true)}
         <ul class="items">
           <li>
             <strong>{$t('defenceHealSquad')}</strong>
@@ -249,6 +372,7 @@
           <li>
             <strong>{$t('defenceRepairWork')}</strong>
             <span>{$t('defenceRepairWorkText').replace('{n}', String(catalog?.repairAmount ?? 0))}</span>
+            {#if workImageSrc}<span class="rthumb"><img src={workImageSrc} alt="" /><WorkMarks stage={game.work.marks} material={game.work.material} seed={markSeed} shine={game.repairs} /></span>{/if}
             <button type="button" class="buy" disabled={busy || game.work.hp >= game.work.maxHp || game.dust < repairPrice} onclick={() => onsend({ type: 'repair' })}>
               {game.work.hp >= game.work.maxHp ? $t('defenceWorkWhole') : $t('defenceBuy').replace('{n}', String(repairPrice))}
             </button>
@@ -284,9 +408,10 @@
       {/if}
     </div>
     </div>
-    {#if tab !== 'tree'}
+    {#if tab !== 'upgrades'}
       <aside class="prepside" aria-label={$t('defenceComing')}>
         {#each levelNotes as line (line)}<p class="gain">{line}</p>{/each}
+        {@render workHealth(false)}
         <h3>{$t('defenceSquadHeading')}</h3>
         <ul class="repsquad col">
           {#each game.squad as f, slot (slot)}
@@ -309,14 +434,14 @@
         {/if}
         <h3>{$t('defenceComing')}</h3>
         <ul class="coming">
-          {#each coming.slice(0, 4) as g, i (i)}
+          {#each comingRows.slice(0, game.hard ? 8 : 4) as g, i (i)}
             <li>
-              {groupLine(g, $t)}
+              {game.hard ? kindLine(g, $t) : groupLine(g, $t)}
               {#if g.kind === 'cat'}<span class="boss">{$t('defenceMainEnemy')}</span>{/if}
               {#if g.at > 0}<span class="when">{$t('defenceAtSecond').replace('{n}', String(seconds(g.at)))}</span>{/if}
             </li>
           {/each}
-          {#if coming.length > 4}<li class="more">+{coming.length - 4}</li>{/if}
+          {#if comingRows.length > (game.hard ? 8 : 4)}<li class="more">+{comingRows.length - (game.hard ? 8 : 4)}</li>{/if}
         </ul>
         {#if game.rewards?.length}
           <p class="taken">{$t('defenceRewardsTaken')}: {game.rewards.map((r) => $t(REWARD_KEY[r])).join(', ')}</p>
@@ -332,6 +457,113 @@
 </section>
 
 <style>
+.rthumb {
+    position: relative;
+    display: block;
+    width: 96px;
+    aspect-ratio: 1;
+    margin: 0.4rem 0;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #2a2018;
+  }
+.rthumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+.workhp {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-bottom: 0.9rem;
+    padding: 0.7rem 0.9rem 0.8rem;
+    border: 1px solid #d8c6b1;
+    border-radius: 0.9rem;
+    background: linear-gradient(180deg, #fffaf2, #f6ecdb);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  }
+.workhp.full {
+    padding: 1rem 1.2rem 1.1rem;
+    gap: 0.55rem;
+  }
+.whead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.6rem;
+  }
+.wlabel {
+    font: 600 0.72rem Inter, sans-serif;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: #6f3b24;
+  }
+.wnum {
+    font: 500 0.95rem Georgia, 'Fraunces', serif;
+    color: #6f3b24;
+  }
+.wnum b {
+    font-size: 1.5rem;
+    color: var(--hp);
+  }
+.full .wnum b {
+    font-size: 2.1rem;
+  }
+.wbar {
+    position: relative;
+    height: 0.9rem;
+    border-radius: 999px;
+    background: #e4d3b8;
+    box-shadow: inset 0 1px 3px rgba(52, 37, 28, 0.35);
+    overflow: hidden;
+  }
+.full .wbar {
+    height: 1.4rem;
+  }
+.wfill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 999px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--hp) 70%, #fff), var(--hp));
+    box-shadow: inset 0 -2px 3px rgba(0, 0, 0, 0.18);
+    transition: width 0.5s ease, background 0.5s;
+  }
+.wgain {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: repeating-linear-gradient(45deg, rgba(201, 154, 46, 0.55) 0 4px, rgba(201, 154, 46, 0.2) 4px 8px);
+    border-left: 1px solid #c99a2e;
+  }
+.wtick {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: rgba(52, 37, 28, 0.35);
+  }
+.wfoot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.8rem;
+    font-size: 0.8rem;
+    color: #34251c;
+  }
+.wfoot .lost {
+    font-weight: 600;
+    color: #b0392b;
+  }
+.wfoot .whole {
+    font-weight: 600;
+    color: #3b7a3a;
+  }
+.wfoot em {
+    flex-basis: 100%;
+    font-style: normal;
+    color: #8a6a14;
+  }
 .link.danger {
     color: #b0392b;
   }
@@ -444,6 +676,15 @@
     font-size: 0.72rem;
     color: #8a6a14;
   }
+.armscards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.4rem 0;
+}
+.armscards .navbtn {
+  width: auto;
+}
 .navbtn .count {
     display: inline-grid;
     place-items: center;
@@ -493,7 +734,7 @@
     max-width: 90rem;
     margin: 0 auto;
   }
-.prepgrid.tree {
+.prepgrid.upgrades {
     grid-template-columns: 15rem minmax(0, 1fr);
   }
 .prepnav {
@@ -580,7 +821,7 @@
   }
 @media (max-width: 62rem) {
   .prepgrid,
-    .prepgrid.tree {
+    .prepgrid.upgrades {
         grid-template-columns: 1fr;
       }
   .prepnav {

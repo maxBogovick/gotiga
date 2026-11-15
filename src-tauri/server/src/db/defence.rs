@@ -24,12 +24,16 @@ pub struct WaveWrite<'a> {
     pub xp: &'a [(Uuid, i32)],
     /// Партия кончилась: пыль в кошелёк (сколько, суточный предел).
     pub dust: Option<(i32, i32)>,
-    /// Победа: (работа, ступень «Тяжёлый») и что открыть, если победа первая.
+    /// Победа: (работа, хард) и что открыть, если победа первая.
     pub win: Option<(Uuid, bool, Option<(&'a str, String)>)>,
     /// Партия кончилась: сколько побито вредителей каждого вида (вид, число).
     pub kills: &'a [(String, i32)],
     /// Партия с бесконечными волнами кончилась: (работа, сколько волн пройдено).
     pub best: Option<(Uuid, i16)>,
+    /// Партия на обычных волнах кончилась: (работа, сколько звёзд набрано).
+    pub stars: Option<(Uuid, i16)>,
+    /// Партия на харде кончилась: (работа, сколько звёзд набрано, сколько волн пройдено).
+    pub hard_best: Option<(Uuid, i16, i16)>,
 }
 
 /// Что вышло из записи конца волны.
@@ -163,32 +167,6 @@ impl Repository {
         .bind(&w.material)
         .execute(&self.pg_pool)
         .await?;
-        Ok(())
-    }
-
-    pub async fn list_defence_trees(&self) -> Result<Vec<(Uuid, String)>> {
-        Ok(sqlx::query_as("SELECT card_id, tree FROM defence_trees").fetch_all(&self.pg_pool).await?)
-    }
-
-    pub async fn save_defence_tree(&self, card_id: Uuid, tree: Option<&str>) -> Result<()> {
-        match tree {
-            Some(t) => {
-                sqlx::query(
-                    "INSERT INTO defence_trees (card_id, tree) VALUES ($1, $2)
-                     ON CONFLICT (card_id) DO UPDATE SET tree = EXCLUDED.tree, updated_at = NOW()",
-                )
-                .bind(card_id)
-                .bind(t)
-                .execute(&self.pg_pool)
-                .await?;
-            }
-            None => {
-                sqlx::query("DELETE FROM defence_trees WHERE card_id = $1")
-                    .bind(card_id)
-                    .execute(&self.pg_pool)
-                    .await?;
-            }
-        }
         Ok(())
     }
 
@@ -368,6 +346,12 @@ impl Repository {
         if let Some((figurine, waves)) = w.best {
             note_best(&mut tx, run.user_id, figurine, waves).await?;
         }
+        if let Some((figurine, stars)) = w.stars {
+            note_stars(&mut tx, run.user_id, figurine, stars).await?;
+        }
+        if let Some((figurine, stars, waves)) = w.hard_best {
+            note_hard_best(&mut tx, run.user_id, figurine, stars, waves).await?;
+        }
 
         let mut paid = None;
         if let Some((amount, cap)) = w.dust {
@@ -392,6 +376,8 @@ impl Repository {
         cap: i32,
         kills: &[(String, i32)],
         best: Option<(Uuid, i16)>,
+        stars: Option<(Uuid, i16)>,
+        hard_best: Option<(Uuid, i16, i16)>,
     ) -> Result<Option<DefenceRun>> {
         let mut tx = self.pg_pool.begin().await?;
         let Some(mut done) = sqlx::query_as::<_, DefenceRun>(&format!(
@@ -412,6 +398,12 @@ impl Repository {
             }
             if let Some((figurine, waves)) = best {
                 note_best(&mut tx, run.user_id, figurine, waves).await?;
+            }
+            if let Some((figurine, stars)) = stars {
+                note_stars(&mut tx, run.user_id, figurine, stars).await?;
+            }
+            if let Some((figurine, stars, waves)) = hard_best {
+                note_hard_best(&mut tx, run.user_id, figurine, stars, waves).await?;
             }
         }
         let given = if run.guest { 0 } else { credit_defence_dust(&mut tx, run.user_id, dust, run.id, cap).await? };
@@ -455,6 +447,56 @@ async fn note_best(
     Ok(())
 }
 
+/// Запомнить рекорд харда на работе: звёзды за партию и пройденные волны.
+async fn note_hard_best(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    figurine_id: Uuid,
+    stars: i16,
+    waves: i16,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO defence_bests (user_id, figurine_id, hard_stars, hard_waves) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id, figurine_id) DO UPDATE
+            SET hard_stars = GREATEST(defence_bests.hard_stars, EXCLUDED.hard_stars),
+                hard_waves = GREATEST(defence_bests.hard_waves, EXCLUDED.hard_waves),
+                updated_at = NOW()",
+    )
+    .bind(user_id)
+    .bind(figurine_id)
+    .bind(stars.clamp(0, 255))
+    .bind(waves.clamp(0, 255))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Запомнить лучшее число звёзд за партию на работе.
+async fn note_stars(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+    figurine_id: Uuid,
+    stars: i16,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO defence_bests (user_id, figurine_id, stars) VALUES ($1, $2, $3)
+         ON CONFLICT (user_id, figurine_id) DO UPDATE
+            SET stars = GREATEST(defence_bests.stars, EXCLUDED.stars), updated_at = NOW()",
+    )
+    .bind(user_id)
+    .bind(figurine_id)
+    .bind(stars.clamp(0, 255))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Итог оружия одного вида за партию: вид, урон, добитые, выстрелы, подобрано.
+pub type WeaponTallyRow = (String, i64, i64, i64, i64);
+
+/// Строка профиля по оружию: вид, всего урона, добитых, выстрелов, подобрано, партий, лучший урон, лучшие добитые.
+pub type WeaponStatRow = (String, i64, i64, i64, i64, i32, i32, i32);
+
 /// Прибавить побитых вредителей одного вида человеку.
 async fn note_bestiary(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -479,9 +521,52 @@ async fn note_bestiary(
 }
 
 impl Repository {
-    /// Лучшие результаты человека в бесконечных волнах: (работа, волн).
-    pub async fn defence_bests(&self, user_id: Uuid) -> Result<Vec<(Uuid, i16)>> {
-        Ok(sqlx::query_as("SELECT figurine_id, endless_waves FROM defence_bests WHERE user_id = $1")
+    /// Записать итог оружия партии человеку: суммы растут, лучшая партия по виду запоминается.
+    pub async fn note_defence_weapon_stats(&self, user_id: Uuid, rows: &[WeaponTallyRow]) -> Result<()> {
+        for (kind, damage, kills, fired, taken) in rows {
+            if *fired <= 0 && *taken <= 0 && *damage <= 0 {
+                continue;
+            }
+            sqlx::query(
+                "INSERT INTO defence_weapon_stats (user_id, kind, damage, kills, fired, taken, games, best_damage, best_kills)
+                 VALUES ($1, $2, $3, $4, $5, $6, 1, LEAST($3, 2000000000)::int, LEAST($4, 2000000000)::int)
+                 ON CONFLICT (user_id, kind) DO UPDATE SET
+                    damage = LEAST(defence_weapon_stats.damage + EXCLUDED.damage, 4000000000000000000),
+                    kills = LEAST(defence_weapon_stats.kills + EXCLUDED.kills, 4000000000000000000),
+                    fired = LEAST(defence_weapon_stats.fired + EXCLUDED.fired, 4000000000000000000),
+                    taken = LEAST(defence_weapon_stats.taken + EXCLUDED.taken, 4000000000000000000),
+                    games = LEAST(defence_weapon_stats.games + 1, 1000000000),
+                    best_damage = GREATEST(defence_weapon_stats.best_damage, EXCLUDED.best_damage),
+                    best_kills = GREATEST(defence_weapon_stats.best_kills, EXCLUDED.best_kills),
+                    updated_at = NOW()",
+            )
+            .bind(user_id)
+            .bind(kind.chars().take(24).collect::<String>())
+            .bind(*damage)
+            .bind(*kills)
+            .bind(*fired)
+            .bind(*taken)
+            .execute(&self.pg_pool)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Оружие человека для профиля: по убыванию добитых.
+    pub async fn defence_weapon_stats(&self, user_id: Uuid) -> Result<Vec<WeaponStatRow>> {
+        Ok(sqlx::query_as(
+            "SELECT kind, damage, kills, fired, taken, games, best_damage, best_kills
+               FROM defence_weapon_stats WHERE user_id = $1 ORDER BY kills DESC, kind",
+        )
+        .bind(user_id)
+        .fetch_all(&self.pg_pool)
+        .await?)
+    }
+
+    /// Лучшие результаты человека: (работа, волн в бесконечных, звёзд за партию,
+    /// звёзд на харде, волн пройдено на харде).
+    pub async fn defence_bests(&self, user_id: Uuid) -> Result<Vec<(Uuid, i16, i16, i16, i16)>> {
+        Ok(sqlx::query_as("SELECT figurine_id, endless_waves, stars, hard_stars, hard_waves FROM defence_bests WHERE user_id = $1")
             .bind(user_id)
             .fetch_all(&self.pg_pool)
             .await?)
@@ -558,5 +643,51 @@ impl Repository {
         )
         .fetch_all(&self.pg_pool)
         .await?)
+    }
+
+    /// Прошлый выбор в мастере начала партии.
+    pub async fn defence_last_choice(&self, user_id: Uuid) -> Result<Option<crate::defence::DefenceLastChoice>> {
+        let row: Option<(Option<Uuid>, bool, bool, Option<String>, i16, Vec<Uuid>)> = sqlx::query_as(
+            "SELECT figurine_id, hard, endless, condition, squad_size, card_ids FROM defence_last_choice WHERE user_id = $1",
+        )
+        .bind(user_id)
+        .fetch_optional(&self.pg_pool)
+        .await?;
+        Ok(row.map(|(figurine_id, hard, endless, condition, size, card_ids)| crate::defence::DefenceLastChoice {
+            figurine_id,
+            hard,
+            endless,
+            condition,
+            squad_size: size.clamp(1, 3) as u8,
+            card_ids,
+        }))
+    }
+
+    pub async fn save_defence_last_choice(
+        &self,
+        user_id: Uuid,
+        figurine_id: Uuid,
+        hard: bool,
+        endless: bool,
+        condition: Option<&str>,
+        squad_size: u8,
+        card_ids: &[Uuid],
+    ) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO defence_last_choice (user_id, figurine_id, hard, endless, condition, squad_size, card_ids)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (user_id) DO UPDATE SET figurine_id = $2, hard = $3, endless = $4, condition = $5,
+                 squad_size = $6, card_ids = $7, updated_at = NOW()",
+        )
+        .bind(user_id)
+        .bind(figurine_id)
+        .bind(hard)
+        .bind(endless)
+        .bind(condition)
+        .bind(i16::from(squad_size))
+        .bind(card_ids)
+        .execute(&self.pg_pool)
+        .await?;
+        Ok(())
     }
 }

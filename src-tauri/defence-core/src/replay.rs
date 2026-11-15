@@ -24,6 +24,8 @@ pub struct Change {
     pub aim_x: i32,
     pub aim_y: i32,
     pub auto: bool,
+    /// Клавиша `R` в этот шаг (см. `Input::drop`).
+    pub drop: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +49,7 @@ impl Recorder {
         let held_same = self.last.is_some_and(|l| {
             l.held == input.held && l.aim_x == input.aim_x && l.aim_y == input.aim_y && l.auto == input.auto
         });
-        if !held_same || input.pressed != 0 {
+        if !held_same || input.pressed != 0 || input.drop != 0 {
             self.log.changes.push(Change {
                 at,
                 held: input.held,
@@ -55,6 +57,7 @@ impl Recorder {
                 aim_x: input.aim_x,
                 aim_y: input.aim_y,
                 auto: input.auto,
+                drop: input.drop,
             });
         }
         self.last = Some(*input);
@@ -66,6 +69,12 @@ impl Recorder {
 /// кончиться не позже последнего шага записи; лишние шаги после конца не
 /// играются.
 pub fn play_wave(s: State, log: &WaveLog) -> Result<(State, Vec<Event>), &'static str> {
+    play_wave_with(s, log, None)
+}
+
+/// То же, но с записью протокола боя (`protocol.rs`): записывающий видит начало
+/// волны и каждый шаг. Ход игры от этого не меняется.
+pub fn play_wave_with(s: State, log: &WaveLog, mut rec: Option<&mut crate::protocol::Recorder>) -> Result<(State, Vec<Event>), &'static str> {
     if s.phase != Phase::Ready {
         return Err("notBetweenWaves");
     }
@@ -79,17 +88,23 @@ pub fn play_wave(s: State, log: &WaveLog) -> Result<(State, Vec<Event>), &'stati
     if s.phase != Phase::Fighting {
         return Err("waveWillNotBegin");
     }
+    if let Some(r) = rec.as_deref_mut() {
+        r.wave_begin(&s, &events);
+    }
     let mut held = Input::default();
     let mut next = 0;
     for at in 1..=log.steps {
-        let mut input = Input { pressed: 0, ..held };
+        let mut input = Input { pressed: 0, drop: 0, ..held };
         if let Some(c) = log.changes.get(next).filter(|c| c.at == at) {
-            held = Input { held: c.held, pressed: 0, aim_x: c.aim_x, aim_y: c.aim_y, auto: c.auto };
-            input = Input { pressed: c.pressed, ..held };
+            held = Input { held: c.held, pressed: 0, aim_x: c.aim_x, aim_y: c.aim_y, auto: c.auto, drop: 0 };
+            input = Input { pressed: c.pressed, drop: c.drop, ..held };
             next += 1;
         }
         let (n, ev) = step(s, &input);
         s = n;
+        if let Some(r) = rec.as_deref_mut() {
+            r.step(&input, &s, &ev);
+        }
         events.extend(ev);
         if s.phase != Phase::Fighting {
             return Ok((s, events));

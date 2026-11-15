@@ -410,6 +410,78 @@ export const BALANCE_LABELS: Record<string, BalanceText> = {
   "en": "Shop and service prices, %",
   "ru": "Цены «Магазина» и услуг, %"
  },
+ "hard.hitPercent": {
+  "en": "Pest damage, %",
+  "ru": "Урон вредителей, %"
+ },
+ "hard.dustPercent": {
+  "en": "Dust for defeated pests and for a wave, %",
+  "ru": "Пыль за побитых вредителей и за волну, %"
+ },
+ "hard.xpPercent": {
+  "en": "Card experience per game, %",
+  "ru": "Опыт карт за партию, %"
+ },
+ "hard.waves": {
+  "en": "Number of waves in a game",
+  "ru": "Сколько волн в партии"
+ },
+ "hard.waveLen": {
+  "en": "First wave length, steps",
+  "ru": "Длина первой волны, шагов"
+ },
+ "hard.waveLenStep": {
+  "en": "How many steps longer each next wave is",
+  "ru": "На сколько шагов каждая следующая волна длиннее"
+ },
+ "hard.waveLenMax": {
+  "en": "Longest wave, steps",
+  "ru": "Самая длинная волна, шагов"
+ },
+ "hard.groupGap": {
+  "en": "Steps between groups in the first wave",
+  "ru": "Шагов между выходами групп в первой волне"
+ },
+ "hard.groupGapMin": {
+  "en": "Groups never come out more often than once per this many steps",
+  "ru": "Реже, чем раз в столько шагов, группы не выходят"
+ },
+ "hard.groupGapCut": {
+  "en": "How many steps faster groups come in each next wave",
+  "ru": "На сколько шагов быстрее группы в каждой следующей волне"
+ },
+ "hard.groupSize": {
+  "en": "Pests per group in the first wave",
+  "ru": "Вредителей в группе в первой волне"
+ },
+ "hard.groupGrowth": {
+  "en": "Group size growth per wave, %",
+  "ru": "Прирост размера группы за каждую волну, %"
+ },
+ "hard.spawnRadius": {
+  "en": "Pests never come out closer than this to the work",
+  "ru": "Ближе этого к работе вредители не выходят"
+ },
+ "hard.spawnSpread": {
+  "en": "Spread of one group around its spawn spot",
+  "ru": "Разброс вредителей одной группы вокруг места выхода"
+ },
+ "hard.spawnWarn": {
+  "en": "How many steps before a group comes out its spot is highlighted",
+  "ru": "За сколько шагов до выхода группы место подсвечивается"
+ },
+ "hard.pestsMax": {
+  "en": "Most pests on the field at once",
+  "ru": "Больше стольких вредителей на поле одновременно не бывает"
+ },
+ "hard.bossEvery": {
+  "en": "Every Nth wave has a boss",
+  "ru": "Какая по счёту волна с боссом: каждая такая"
+ },
+ "hard.bossAt": {
+  "en": "Steps into a wave when the boss comes out",
+  "ru": "Через сколько шагов волны выходит босс"
+ },
  "economy.killDustMouse": {
   "en": "Dust per kill: mouse",
   "ru": "Пыль за побитого вредителя: мышь"
@@ -778,6 +850,62 @@ export const BALANCE_LABELS: Record<string, BalanceText> = {
   "en": "Shot width: distance at which it hits",
   "ru": "Ширина выстрела: на каком расстоянии он попадает"
  },
+ "abilities.shotVolley": {
+  "en": "Volley: extra shots in a fan per press",
+  "ru": "Залп: сколько добавочных выстрелов веером за одно нажатие"
+ },
+ "abilities.shotPierce": {
+  "en": "Pierce: how many pests a shot goes through",
+  "ru": "Пробивание: сколько вредителей выстрел пробивает насквозь"
+ },
+ "abilities.shotSlowSteps": {
+  "en": "Slow: steps a hit slows the pest",
+  "ru": "Замедление: на сколько шагов выстрел замедляет попавшего"
+ },
+ "abilities.shotBounces": {
+  "en": "Ricochet: how many times a shot bounces off the room walls",
+  "ru": "Рикошет: сколько раз выстрел отражается от стен комнаты"
+ },
+ "abilities.shotChainJumps": {
+  "en": "Chain: how many nearest pests the damage jumps to",
+  "ru": "Цепь: на скольких ближайших вредителей перескакивает урон"
+ },
+ "abilities.shotChainRadius": {
+  "en": "Chain: how far the damage jumps",
+  "ru": "Цепь: как далеко урон перескакивает"
+ },
+ "abilities.shotChainPercent": {
+  "en": "Chain: damage kept after each jump, %",
+  "ru": "Цепь: какая доля урона остаётся после каждого прыжка, %"
+ },
+ "abilities.shotSplit": {
+  "en": "Fragments: how many pieces a shot splits into on a hit",
+  "ru": "Осколки: на сколько частей раскалывается выстрел при попадании"
+ },
+ "abilities.shotSplitPercent": {
+  "en": "Fragments: damage of one fragment, % of the shot",
+  "ru": "Осколки: урон одного осколка, % от выстрела"
+ },
+ "abilities.shotBoomerang": {
+  "en": "Boomerang: 1 — after a hit or the end of its path the shot returns to the card",
+  "ru": "Бумеранг: 1 — выстрел после попадания или конца пути возвращается к карте"
+ },
+ "abilities.shotBlastRadius": {
+  "en": "Blast at the hit point: radius (0 — no blast)",
+  "ru": "Взрыв в точке попадания: радиус (0 — без взрыва)"
+ },
+ "abilities.shotBlastPercent": {
+  "en": "Blast on a hit: damage, % of the shot",
+  "ru": "Взрыв при попадании: урон, % от выстрела"
+ },
+ "abilities.shotAccel": {
+  "en": "Acceleration: % speed change per step (negative slows down)",
+  "ru": "Разгон: на сколько % за шаг меняется скорость (минус — тормозит)"
+ },
+ "abilities.shotKnock": {
+  "en": "Push: how far a hit pest is thrown along the shot",
+  "ru": "Толчок: на сколько отбрасывает попавшего вдоль выстрела"
+ },
  "abilities.throwRadius": {
   "en": "Throw blast radius",
   "ru": "Радиус взрыва броска"
@@ -942,62 +1070,6 @@ export const BALANCE_LABELS: Record<string, BalanceText> = {
   "en": "Cooldown is never shorter than this share, %",
   "ru": "Перезарядка не короче этой доли, %"
  },
- "rewards.treeHit": {
-  "en": "Tree step “Damage”: to damage",
-  "ru": "Ступень «Урон»: к урону"
- },
- "rewards.treeHealth": {
-  "en": "Tree step “Health”: to health",
-  "ru": "Ступень «Здоровье»: к здоровью"
- },
- "rewards.treeArmor": {
-  "en": "Tree step “Armour”: to armour",
-  "ru": "Ступень «Броня»: к броне"
- },
- "rewards.treeReach": {
-  "en": "Tree step “Reach”: to the hit radius",
-  "ru": "Ступень «Дальность»: к радиусу удара"
- },
- "rewards.treeSpeed": {
-  "en": "Tree step “Speed”: to speed",
-  "ru": "Ступень «Скорость»: к скорости"
- },
- "rewards.treeStillGuard": {
-  "en": "Tree step “Still guard”: to standing armour",
-  "ru": "Ступень «Стойка»: к броне стоя"
- },
- "rewards.treeFaster": {
-  "en": "Tree step “Faster”: percent faster ability",
-  "ru": "Ступень «Быстрее»: на сколько процентов быстрее способность"
- },
- "rewards.treeStronger": {
-  "en": "Tree step “Stronger”: percent stronger ability",
-  "ru": "Ступень «Сильнее»: на сколько процентов сильнее способность"
- },
- "rewards.boostMax": {
-  "en": "Times the general boost can be taken per game",
-  "ru": "Сколько раз за партию можно взять общее усиление"
- },
- "rewards.boostPercent": {
-  "en": "Health and damage added by a general boost, %",
-  "ru": "Прибавка здоровья и удара за общее усиление, %"
- },
- "rewards.stepLevel1": {
-  "en": "Defence level that opens tree step 1",
-  "ru": "С какого уровня обороны открыта 1-я ступень"
- },
- "rewards.stepLevel2": {
-  "en": "Defence level that opens tree step 2",
-  "ru": "С какого уровня обороны открыта 2-я ступень"
- },
- "rewards.stepLevel3": {
-  "en": "Defence level that opens tree step 3",
-  "ru": "С какого уровня обороны открыта 3-я ступень"
- },
- "rewards.stepLevel4": {
-  "en": "Defence level that opens tree step 4",
-  "ru": "С какого уровня обороны открыта 4-я ступень"
- }
 };
 
 /** Подгруппа числа внутри группы (заголовок в форме); пусто — без заголовка. */
@@ -1103,6 +1175,24 @@ export const BALANCE_SUB: Record<string, string> = {
  "hard.beamRatePercent": "",
  "hard.firePercent": "",
  "hard.pricePercent": "",
+ "hard.hitPercent": "",
+ "hard.dustPercent": "",
+ "hard.xpPercent": "",
+ "hard.waves": "",
+ "hard.waveLen": "",
+ "hard.waveLenStep": "",
+ "hard.waveLenMax": "",
+ "hard.groupGap": "",
+ "hard.groupGapMin": "",
+ "hard.groupGapCut": "",
+ "hard.groupSize": "",
+ "hard.groupGrowth": "",
+ "hard.spawnRadius": "",
+ "hard.spawnSpread": "",
+ "hard.spawnWarn": "",
+ "hard.pestsMax": "",
+ "hard.bossEvery": "",
+ "hard.bossAt": "",
  "economy.killDustMouse": "dust",
  "economy.killDustMoth": "dust",
  "economy.killDustDamp": "dust",
@@ -1236,20 +1326,6 @@ export const BALANCE_SUB: Record<string, string> = {
  "rewards.quickCut": "rewards",
  "rewards.quickMax": "rewards",
  "rewards.minCut": "rewards",
- "rewards.treeHit": "tree",
- "rewards.treeHealth": "tree",
- "rewards.treeArmor": "tree",
- "rewards.treeReach": "tree",
- "rewards.treeSpeed": "tree",
- "rewards.treeStillGuard": "tree",
- "rewards.treeFaster": "tree",
- "rewards.treeStronger": "tree",
- "rewards.boostMax": "tree",
- "rewards.boostPercent": "tree",
- "rewards.stepLevel1": "tree",
- "rewards.stepLevel2": "tree",
- "rewards.stepLevel3": "tree",
- "rewards.stepLevel4": "tree"
 };
 
 export const BALANCE_SUB_NAMES: Record<string, Record<string, BalanceText>> = {
@@ -1403,10 +1479,6 @@ export const BALANCE_SUB_NAMES: Record<string, Record<string, BalanceText>> = {
   "rewards": {
    "en": "Rewards",
    "ru": "Награды"
-  },
-  "tree": {
-   "en": "Tree and boost",
-   "ru": "Дерево и усиление"
   }
  }
 };
@@ -1472,47 +1544,26 @@ export const BALANCE_GROUPS: { key: string; name: BalanceText }[] = [
  {
   "key": "rewards",
   "name": {
-   "en": "Rewards and tree",
-   "ru": "Награды и дерево"
+   "en": "Rewards",
+   "ru": "Награды"
   }
  },
  {
   "key": "hard",
   "name": {
    "en": "Hard",
-   "ru": "Тяжёлый"
+   "ru": "Хард"
   }
  }
 ];
 
 /** Порядок чисел внутри групп — как в движке. */
-export const BALANCE_ORDER: string[] = ["pests.mouseHp", "pests.mouseArmor", "pests.mouseSpeed", "pests.mouseHit", "pests.mousePeriod", "pests.mouseRange", "pests.mouseRadius", "pests.mouseKnockback", "pests.mothHp", "pests.mothArmor", "pests.mothSpeed", "pests.mothHit", "pests.mothPeriod", "pests.mothRange", "pests.mothRadius", "pests.dampHp", "pests.dampArmor", "pests.dampSpeed", "pests.dampHit", "pests.dampPeriod", "pests.dampRange", "pests.dampRadius", "pests.sunbeamSpeed", "pests.sunbeamHit", "pests.sunbeamPeriod", "pests.sunbeamRange", "pests.catHp", "pests.catArmor", "pests.catSpeed", "pests.catHit", "pests.catPeriod", "pests.catRange", "pests.catRadius", "pests.catKnockback", "pests.sunBossHp", "pests.sunBossArmor", "pests.fireBeamSpeed", "pests.fireBeamHit", "pests.fireBeamPeriod", "pests.fireBeamRange", "pests.vsMothCloth", "pests.vsMouseWood", "pests.vsCatCeramic", "pests.vsDampWoodMetal", "pests.vsDampCloth", "pests.vsBeamResin", "pests.vsBeamCloth", "pests.puddleRadius", "pests.puddleSteps", "pests.puddlesMax", "pests.dripEvery", "pests.puddleHurtEvery", "pests.puddleHurt", "pests.puddleWorkEvery", "pests.puddleWorkReach", "pests.puddleWorkHurt", "pests.saltHurt", "pests.saltHurtEvery", "pests.sunbeamLife", "pests.sunbeamOut", "pests.sunbeamBlock", "pests.entrySpread", "pests.slowedPercent", "pests.minSpeedPercent", "boss.intro", "boss.period1", "boss.period2", "boss.period3", "boss.queue", "boss.lastPhaseBeams", "boss.firstWaveSpeed", "boss.beamSpeed", "boss.beamLife", "boss.reflectEvery", "boss.reflectHit", "boss.summonEvery", "boss.summonCap", "boss.summonMice", "boss.summonMoths", "boss.burnEvery", "boss.burnHit", "boss.fireMax", "boss.quenchSteps", "boss.quenchReach", "boss.quenchAim", "boss.saltReach", "boss.paceSolo", "boss.pacePair", "boss.paceTrio", "boss.hpShareSolo", "boss.hpSharePair", "boss.hpShareTrio", "growth.wave", "growth.level", "hard.hpPercent", "hard.countPercent", "hard.speedPercent", "hard.beamSpeedPercent", "hard.beamRatePercent", "hard.firePercent", "hard.pricePercent", "economy.killDustMouse", "economy.killDustMoth", "economy.killDustDamp", "economy.killDustSunbeam", "economy.killDustCat", "economy.killDustSunBoss", "economy.killDustFireBeam", "economy.waveDustBase", "economy.waveDustStep", "economy.offerSize", "economy.stackMax", "economy.healPrice", "economy.repairPrice", "economy.repairStep", "economy.repairAmount", "economy.replacePrice", "economy.priceArmorAll", "economy.priceHealthAll", "economy.priceDamageAll", "economy.priceHelperReach", "economy.priceHelperArmor", "economy.priceHeroSpeed", "economy.priceHeroHealth", "economy.priceWorkShield", "economy.priceWorkArmor", "economy.priceStillGuard", "economy.priceShieldLonger", "economy.priceHealMore", "economy.priceAreaWider", "economy.priceSlowLonger", "economy.priceQuicker", "economy.priceExtraLand", "economy.priceMothNet", "economy.priceMouseBane", "economy.priceSponge", "economy.priceCurtain", "economy.priceCatBell", "economy.priceThorns", "economy.priceDustMagnet", "economy.pricePierce", "items.armorAll", "items.healthAll", "items.damageAll", "items.helperReach", "items.helperArmor", "items.heroSpeed", "items.heroHealth", "items.workShield", "items.workArmor", "items.stillGuard", "items.shieldLonger", "items.healMore", "items.areaWider", "items.slowLonger", "items.quickerPercent", "items.extraLand", "items.mothNet", "items.mouseBane", "items.sponge", "items.curtain", "items.catBell", "items.thorns", "items.dustMagnet", "items.pierce", "heroes.healthPerPoint", "heroes.hitBase", "heroes.hitPerPower", "heroes.meleeRadius", "heroes.rangedRadiusBase", "heroes.rangedRadiusPerReach", "heroes.meleePeriod", "heroes.rangedPeriod", "heroes.speedBase", "heroes.speedPerStep", "heroes.speedMax", "heroes.armorFactor", "heroes.spellDefenceFactor", "heroes.levelGrowth", "heroes.stillSteps", "heroes.stillArmor", "heroes.revivePercent", "abilities.cooldownShot", "abilities.cooldownDash", "abilities.cooldownArea", "abilities.cooldownThrow", "abilities.cooldownSlow", "abilities.cooldownShield", "abilities.cooldownHeal", "abilities.shotSpeed", "abilities.shotLife", "abilities.shotDamage", "abilities.shotHitRadius", "abilities.throwRadius", "abilities.throwStep", "abilities.throwMaxSteps", "abilities.throwDamage", "abilities.areaRadius", "abilities.areaDamage", "abilities.dashLength", "abilities.dashRadius", "abilities.dashDamage", "abilities.shieldRadius", "abilities.shieldDivisor", "abilities.shieldSteps", "abilities.healRadius", "abilities.healDivisor", "abilities.slowRadius", "abilities.slowSteps", "lands.lampHp", "lands.lampPull", "lands.trapUses", "lands.trapHit", "lands.trapReset", "lands.landsMax", "lands.saltReach", "lands.tapePercent", "lands.rugArmor", "lands.rugHeal", "lands.rugHealEvery", "lands.picksStart", "lands.picksMax", "lands.picksPerWave", "lands.picksBossBonus", "rewards.offerSize", "rewards.repair", "rewards.damage", "rewards.armor", "rewards.health", "rewards.reach", "rewards.speed", "rewards.quickCut", "rewards.quickMax", "rewards.minCut", "rewards.treeHit", "rewards.treeHealth", "rewards.treeArmor", "rewards.treeReach", "rewards.treeSpeed", "rewards.treeStillGuard", "rewards.treeFaster", "rewards.treeStronger", "rewards.boostMax", "rewards.boostPercent", "rewards.stepLevel1", "rewards.stepLevel2", "rewards.stepLevel3", "rewards.stepLevel4"];
+export const BALANCE_ORDER: string[] = ["pests.mouseHp", "pests.mouseArmor", "pests.mouseSpeed", "pests.mouseHit", "pests.mousePeriod", "pests.mouseRange", "pests.mouseRadius", "pests.mouseKnockback", "pests.mothHp", "pests.mothArmor", "pests.mothSpeed", "pests.mothHit", "pests.mothPeriod", "pests.mothRange", "pests.mothRadius", "pests.dampHp", "pests.dampArmor", "pests.dampSpeed", "pests.dampHit", "pests.dampPeriod", "pests.dampRange", "pests.dampRadius", "pests.sunbeamSpeed", "pests.sunbeamHit", "pests.sunbeamPeriod", "pests.sunbeamRange", "pests.catHp", "pests.catArmor", "pests.catSpeed", "pests.catHit", "pests.catPeriod", "pests.catRange", "pests.catRadius", "pests.catKnockback", "pests.sunBossHp", "pests.sunBossArmor", "pests.fireBeamSpeed", "pests.fireBeamHit", "pests.fireBeamPeriod", "pests.fireBeamRange", "pests.vsMothCloth", "pests.vsMouseWood", "pests.vsCatCeramic", "pests.vsDampWoodMetal", "pests.vsDampCloth", "pests.vsBeamResin", "pests.vsBeamCloth", "pests.puddleRadius", "pests.puddleSteps", "pests.puddlesMax", "pests.dripEvery", "pests.puddleHurtEvery", "pests.puddleHurt", "pests.puddleWorkEvery", "pests.puddleWorkReach", "pests.puddleWorkHurt", "pests.saltHurt", "pests.saltHurtEvery", "pests.sunbeamLife", "pests.sunbeamOut", "pests.sunbeamBlock", "pests.entrySpread", "pests.slowedPercent", "pests.minSpeedPercent", "boss.intro", "boss.period1", "boss.period2", "boss.period3", "boss.queue", "boss.lastPhaseBeams", "boss.firstWaveSpeed", "boss.beamSpeed", "boss.beamLife", "boss.reflectEvery", "boss.reflectHit", "boss.summonEvery", "boss.summonCap", "boss.summonMice", "boss.summonMoths", "boss.burnEvery", "boss.burnHit", "boss.fireMax", "boss.quenchSteps", "boss.quenchReach", "boss.quenchAim", "boss.saltReach", "boss.paceSolo", "boss.pacePair", "boss.paceTrio", "boss.hpShareSolo", "boss.hpSharePair", "boss.hpShareTrio", "growth.wave", "growth.level", "hard.hpPercent", "hard.countPercent", "hard.speedPercent", "hard.beamSpeedPercent", "hard.beamRatePercent", "hard.firePercent", "hard.pricePercent", "hard.hitPercent", "hard.dustPercent", "hard.xpPercent", "hard.waves", "hard.waveLen", "hard.waveLenStep", "hard.waveLenMax", "hard.groupGap", "hard.groupGapMin", "hard.groupGapCut", "hard.groupSize", "hard.groupGrowth", "hard.spawnRadius", "hard.spawnSpread", "hard.spawnWarn", "hard.pestsMax", "hard.bossEvery", "hard.bossAt", "economy.killDustMouse", "economy.killDustMoth", "economy.killDustDamp", "economy.killDustSunbeam", "economy.killDustCat", "economy.killDustSunBoss", "economy.killDustFireBeam", "economy.waveDustBase", "economy.waveDustStep", "economy.offerSize", "economy.stackMax", "economy.healPrice", "economy.repairPrice", "economy.repairStep", "economy.repairAmount", "economy.replacePrice", "economy.priceArmorAll", "economy.priceHealthAll", "economy.priceDamageAll", "economy.priceHelperReach", "economy.priceHelperArmor", "economy.priceHeroSpeed", "economy.priceHeroHealth", "economy.priceWorkShield", "economy.priceWorkArmor", "economy.priceStillGuard", "economy.priceShieldLonger", "economy.priceHealMore", "economy.priceAreaWider", "economy.priceSlowLonger", "economy.priceQuicker", "economy.priceExtraLand", "economy.priceMothNet", "economy.priceMouseBane", "economy.priceSponge", "economy.priceCurtain", "economy.priceCatBell", "economy.priceThorns", "economy.priceDustMagnet", "economy.pricePierce", "items.armorAll", "items.healthAll", "items.damageAll", "items.helperReach", "items.helperArmor", "items.heroSpeed", "items.heroHealth", "items.workShield", "items.workArmor", "items.stillGuard", "items.shieldLonger", "items.healMore", "items.areaWider", "items.slowLonger", "items.quickerPercent", "items.extraLand", "items.mothNet", "items.mouseBane", "items.sponge", "items.curtain", "items.catBell", "items.thorns", "items.dustMagnet", "items.pierce", "heroes.healthPerPoint", "heroes.hitBase", "heroes.hitPerPower", "heroes.meleeRadius", "heroes.rangedRadiusBase", "heroes.rangedRadiusPerReach", "heroes.meleePeriod", "heroes.rangedPeriod", "heroes.speedBase", "heroes.speedPerStep", "heroes.speedMax", "heroes.armorFactor", "heroes.spellDefenceFactor", "heroes.levelGrowth", "heroes.stillSteps", "heroes.stillArmor", "heroes.revivePercent", "abilities.cooldownShot", "abilities.cooldownDash", "abilities.cooldownArea", "abilities.cooldownThrow", "abilities.cooldownSlow", "abilities.cooldownShield", "abilities.cooldownHeal", "abilities.shotSpeed", "abilities.shotLife", "abilities.shotDamage", "abilities.shotHitRadius", "abilities.throwRadius", "abilities.throwStep", "abilities.throwMaxSteps", "abilities.throwDamage", "abilities.areaRadius", "abilities.areaDamage", "abilities.dashLength", "abilities.dashRadius", "abilities.dashDamage", "abilities.shieldRadius", "abilities.shieldDivisor", "abilities.shieldSteps", "abilities.healRadius", "abilities.healDivisor", "abilities.slowRadius", "abilities.slowSteps", "lands.lampHp", "lands.lampPull", "lands.trapUses", "lands.trapHit", "lands.trapReset", "lands.landsMax", "lands.saltReach", "lands.tapePercent", "lands.rugArmor", "lands.rugHeal", "lands.rugHealEvery", "lands.picksStart", "lands.picksMax", "lands.picksPerWave", "lands.picksBossBonus", "rewards.offerSize", "rewards.repair", "rewards.damage", "rewards.armor", "rewards.health", "rewards.reach", "rewards.speed", "rewards.quickCut", "rewards.quickMax", "rewards.minCut"];
 
-// Дерево версии 2 (план роста, этап 2): подписи чисел группы «effects».
+// Расы, составы, выбор, бесконечные волны: подписи чисел группы «effects».
 Object.assign(BALANCE_LABELS, {
- "effects.stepLevel1": { en: "Tree 2: level that opens step 1", ru: "Дерево 2: с какого уровня обороны открыта 1-я ступень" },
- "effects.stepLevel2": { en: "Tree 2: level that opens step 2", ru: "Дерево 2: с какого уровня обороны открыта 2-я ступень" },
- "effects.stepLevel3": { en: "Tree 2: level that opens step 3 (effect)", ru: "Дерево 2: с какого уровня обороны открыта 3-я ступень (эффект)" },
- "effects.stepLevel4": { en: "Tree 2: level that opens step 4 (finish)", ru: "Дерево 2: с какого уровня обороны открыта 4-я ступень (финал)" },
  "effects.retakePrice": { en: "Take a point back: first price", ru: "«Вернуть очко»: первая цена" },
  "effects.retakeStep": { en: "Take a point back: price growth per use", ru: "«Вернуть очко»: на сколько каждый следующий раз дороже" },
- "effects.shotPierce": { en: "Shot effect: extra pests pierced", ru: "Эффект «Выстрел»: сколько вредителей пробивает ещё" },
- "effects.shotRicochet": { en: "Long-pierce finish: extra pests pierced", ru: "Финал «Выстрел-рикошет»: сколько вредителей пробивает ещё" },
- "effects.knockBack": { en: "Knockback effect: distance", ru: "Эффект «Удар по площади»: на сколько отбрасывает вредителей" },
- "effects.throwSlowSteps": { en: "Slowing throw effect: slow duration, steps", ru: "Эффект «Бросок»: сколько шагов замедление после падения" },
- "effects.stunSteps": { en: "Slowing strike finish: slow duration, steps", ru: "Финал «Удар по площади»: сколько шагов замедление" },
- "effects.reflectPercent": { en: "Reflecting shield: damage returned, %", ru: "Эффект «Щит»: сколько процентов поглощённого урона возвращает" },
- "effects.healLowPercent": { en: "Healing the weak: extra healing, %", ru: "Эффект «Лечение»: насколько сильнее лечит карты с низким здоровьем" },
- "effects.brittlePercent": { en: "Weakening slow: extra damage, %", ru: "Эффект «Замедление»: насколько больше урон по замедленным" },
- "effects.heavyPercent": { en: "Heavy finish: extra damage, %", ru: "Финал «Тяжёлый»: насколько сильнее выстрел или бросок" },
- "effects.heavyCut": { en: "Heavy finish: longer cooldown, %", ru: "Финал «Тяжёлый»: насколько дольше перезарядка" },
- "effects.widePercent": { en: "Wider finish: extra area, %", ru: "Финал «Шире»: насколько шире удар, бросок, лечение или замедление" },
- "effects.shieldLongPercent": { en: "Longer shield finish: extra duration, %", ru: "Финал «Щит дольше»: насколько дольше держится" },
- "effects.shieldStrongPercent": { en: "Stronger shield finish: extra absorption, %", ru: "Финал «Щит крепче»: насколько больше поглощает" },
- "effects.workHealPercent": { en: "Healing the work finish: share of healing, %", ru: "Финал «Лечение работы»: сколько процентов лечения получает работа" },
- "effects.slowLongPercent": { en: "Longer slowing finish: extra duration, %", ru: "Финал «Замедление дольше»: насколько дольше держится" },
- "effects.dashLongPercent": { en: "Longer dash finish: extra length, %", ru: "Финал «Рывок длиннее»: насколько длиннее" },
- "effects.dashQuickCut": { en: "Quicker dash finish: shorter cooldown, %", ru: "Финал «Рывок чаще»: насколько быстрее готов" },
  "effects.racePeopleHealth": { en: "People trait: health", ru: "Свойство расы Люди: к здоровью" },
  "effects.raceGnomesArmor": { en: "Gnomes trait: armor", ru: "Свойство расы Гномы: к броне" },
  "effects.raceWitchesPower": { en: "Witches trait: ability power, %", ru: "Свойство расы Ведьмы: насколько сильнее способности" },
@@ -1521,39 +1572,18 @@ Object.assign(BALANCE_LABELS, {
  "effects.raceWaterSpeed": { en: "Water Folk trait: speed", ru: "Свойство расы Водяные: к скорости" },
 });
 Object.assign(BALANCE_SUB, {
- "effects.stepLevel1": "tree2",
- "effects.stepLevel2": "tree2",
- "effects.stepLevel3": "tree2",
- "effects.stepLevel4": "tree2",
- "effects.retakePrice": "tree2",
- "effects.retakeStep": "tree2",
- "effects.shotPierce": "tree2",
- "effects.shotRicochet": "tree2",
- "effects.knockBack": "tree2",
- "effects.throwSlowSteps": "tree2",
- "effects.stunSteps": "tree2",
- "effects.reflectPercent": "tree2",
- "effects.healLowPercent": "tree2",
- "effects.brittlePercent": "tree2",
- "effects.heavyPercent": "tree2",
- "effects.heavyCut": "tree2",
- "effects.widePercent": "tree2",
- "effects.shieldLongPercent": "tree2",
- "effects.shieldStrongPercent": "tree2",
- "effects.workHealPercent": "tree2",
- "effects.slowLongPercent": "tree2",
- "effects.dashLongPercent": "tree2",
- "effects.dashQuickCut": "tree2",
- "effects.racePeopleHealth": "tree2",
- "effects.raceGnomesArmor": "tree2",
- "effects.raceWitchesPower": "tree2",
- "effects.raceMagesCut": "tree2",
- "effects.raceUndeadGuard": "tree2",
- "effects.raceWaterSpeed": "tree2",
+ "effects.retakePrice": "effects",
+ "effects.retakeStep": "effects",
+ "effects.racePeopleHealth": "effects",
+ "effects.raceGnomesArmor": "effects",
+ "effects.raceWitchesPower": "effects",
+ "effects.raceMagesCut": "effects",
+ "effects.raceUndeadGuard": "effects",
+ "effects.raceWaterSpeed": "effects",
 });
-BALANCE_SUB_NAMES.effects = { tree2: { en: "Tree version 2", ru: "Дерево версии 2" } };
-BALANCE_GROUPS.splice(BALANCE_GROUPS.findIndex((g) => g.key === "hard"), 0, { key: "effects", name: { en: "Tree version 2", ru: "Дерево версии 2" } });
-BALANCE_ORDER.push("effects.stepLevel1", "effects.stepLevel2", "effects.stepLevel3", "effects.stepLevel4", "effects.retakePrice", "effects.retakeStep", "effects.shotPierce", "effects.shotRicochet", "effects.knockBack", "effects.throwSlowSteps", "effects.stunSteps", "effects.reflectPercent", "effects.healLowPercent", "effects.brittlePercent", "effects.heavyPercent", "effects.heavyCut", "effects.widePercent", "effects.shieldLongPercent", "effects.shieldStrongPercent", "effects.workHealPercent", "effects.slowLongPercent", "effects.dashLongPercent", "effects.dashQuickCut", "effects.racePeopleHealth", "effects.raceGnomesArmor", "effects.raceWitchesPower", "effects.raceMagesCut", "effects.raceUndeadGuard", "effects.raceWaterSpeed");
+BALANCE_SUB_NAMES.effects = { effects: { en: "Races, squads, choice and endless waves", ru: "Расы, составы, выбор и бесконечные волны" } };
+BALANCE_GROUPS.splice(BALANCE_GROUPS.findIndex((g) => g.key === "hard"), 0, { key: "effects", name: { en: "Races, squads, choice and endless waves", ru: "Расы, составы, выбор и бесконечные волны" } });
+BALANCE_ORDER.push("effects.retakePrice", "effects.retakeStep", "effects.racePeopleHealth", "effects.raceGnomesArmor", "effects.raceWitchesPower", "effects.raceMagesCut", "effects.raceUndeadGuard", "effects.raceWaterSpeed");
 
 // Выбор (план роста, этап 3): подписи чисел «Других вариантов», «Убрать вариант», продажи.
 Object.assign(BALANCE_LABELS, {
@@ -1563,10 +1593,10 @@ Object.assign(BALANCE_LABELS, {
  "effects.sellPercent": { en: "Selling an item: share of the price returned, %", ru: "Продажа предмета: сколько процентов цены возвращается" },
 });
 Object.assign(BALANCE_SUB, {
- "effects.morePrice": "tree2",
- "effects.moreStep": "tree2",
- "effects.removeMax": "tree2",
- "effects.sellPercent": "tree2",
+ "effects.morePrice": "effects",
+ "effects.moreStep": "effects",
+ "effects.removeMax": "effects",
+ "effects.sellPercent": "effects",
 });
 BALANCE_ORDER.push("effects.morePrice", "effects.moreStep", "effects.removeMax", "effects.sellPercent");
 
@@ -1577,17 +1607,15 @@ Object.assign(BALANCE_LABELS, {
  "effects.teamRacesCut": { en: "Squad “Three races”: faster abilities, %", ru: "Состав «Три расы»: насколько быстрее способности у всех" },
  "effects.teamCoverArmor": { en: "Squad “Shield and healing”: armor for all", ru: "Состав «Щит и лечение»: к броне всех карт" },
  "effects.teamTwinsPower": { en: "Squad “Twin helpers”: stronger third ability, %", ru: "Состав «Двое одинаковых помощников»: насколько сильнее их третья способность" },
- "effects.vsDangerPercent": { en: "Step “Against its enemies”: extra damage per step, %", ru: "Ступень «Против врагов работы»: насколько сильнее урон по опасным материалу вредителям (за каждую ступень)" },
 });
 Object.assign(BALANCE_SUB, {
- "effects.teamRaceHealth": "tree2",
- "effects.teamMixedHit": "tree2",
- "effects.teamRacesCut": "tree2",
- "effects.teamCoverArmor": "tree2",
- "effects.teamTwinsPower": "tree2",
- "effects.vsDangerPercent": "tree2",
+ "effects.teamRaceHealth": "effects",
+ "effects.teamMixedHit": "effects",
+ "effects.teamRacesCut": "effects",
+ "effects.teamCoverArmor": "effects",
+ "effects.teamTwinsPower": "effects",
 });
-BALANCE_ORDER.push("effects.teamRaceHealth", "effects.teamMixedHit", "effects.teamRacesCut", "effects.teamCoverArmor", "effects.teamTwinsPower", "effects.vsDangerPercent");
+BALANCE_ORDER.push("effects.teamRaceHealth", "effects.teamMixedHit", "effects.teamRacesCut", "effects.teamCoverArmor", "effects.teamTwinsPower");
 
 // Бесконечные волны и условия партии (план роста, этап 6).
 Object.assign(BALANCE_LABELS, {
@@ -1606,19 +1634,19 @@ Object.assign(BALANCE_LABELS, {
  "effects.condExtraPoints": { en: "Condition “No lands”: extra tree points per wave", ru: "Условие «Без земель»: сколько очков дерева ещё после волны" },
 });
 Object.assign(BALANCE_SUB, {
- "effects.endlessWaves": "tree2",
- "effects.endlessCountStep": "tree2",
- "effects.endlessHpStep": "tree2",
- "effects.endlessHitStep": "tree2",
- "effects.condMicePercent": "tree2",
- "effects.condMiceDustPercent": "tree2",
- "effects.condBeamRatePercent": "tree2",
- "effects.condWorkHealthPercent": "tree2",
- "effects.condSwarmPercent": "tree2",
- "effects.condSwarmDustPercent": "tree2",
- "effects.condFrailCardPercent": "tree2",
- "effects.condFrailWorkPercent": "tree2",
- "effects.condExtraPoints": "tree2",
+ "effects.endlessWaves": "effects",
+ "effects.endlessCountStep": "effects",
+ "effects.endlessHpStep": "effects",
+ "effects.endlessHitStep": "effects",
+ "effects.condMicePercent": "effects",
+ "effects.condMiceDustPercent": "effects",
+ "effects.condBeamRatePercent": "effects",
+ "effects.condWorkHealthPercent": "effects",
+ "effects.condSwarmPercent": "effects",
+ "effects.condSwarmDustPercent": "effects",
+ "effects.condFrailCardPercent": "effects",
+ "effects.condFrailWorkPercent": "effects",
+ "effects.condExtraPoints": "effects",
 });
 BALANCE_ORDER.push("effects.endlessWaves", "effects.endlessCountStep", "effects.endlessHpStep", "effects.endlessHitStep", "effects.condMicePercent", "effects.condMiceDustPercent", "effects.condBeamRatePercent", "effects.condWorkHealthPercent", "effects.condSwarmPercent", "effects.condSwarmDustPercent", "effects.condFrailCardPercent", "effects.condFrailWorkPercent", "effects.condExtraPoints");
 
@@ -1648,6 +1676,39 @@ Object.assign(BALANCE_LABELS, {
  "upgrades.stickyWaveSteps": { en: "Combo “Sticky wave”: slow steps per rank", ru: "Сочетание «Липкая волна»: сколько шагов замедление после удара по площади (за ранг — столько же)" },
  "upgrades.stickyTrailSteps": { en: "Combo “Sticky trail”: slow steps per rank", ru: "Сочетание «Липкий след»: сколько шагов замедление у начала и конца рывка" },
  "upgrades.slowingShotSteps": { en: "Combo “Slowing shot”: slow steps per rank", ru: "Сочетание «Замедляющий выстрел»: сколько шагов замедление того, кого задел выстрел" },
+ "upgrades.throwWidePercent": { en: "Throw upgrade “Wider throw”: wider blast per rank, %", ru: "Улучшение «Бросок шире»: насколько шире взрыв за ранг, %" },
+ "upgrades.throwStrongPercent": { en: "Throw upgrade “Stronger throw”: extra damage per rank, %", ru: "Улучшение «Бросок сильнее»: насколько больше урон за ранг, %" },
+ "upgrades.throwSlowSteps": { en: "Throw upgrade “Slowing throw”: slow duration per rank, steps", ru: "Улучшение «Бросок замедляет»: сколько шагов замедление за ранг" },
+ "upgrades.throwFarPercent": { en: "Throw upgrade “Farther throw”: extra distance per rank, %", ru: "Улучшение «Бросок дальше»: насколько дальше летит за ранг, %" },
+ "upgrades.throwQuickCut": { en: "Throw upgrade “Quicker throw”: shorter cooldown per rank, %", ru: "Улучшение «Бросок чаще»: на сколько процентов быстрее готов за ранг" },
+ "upgrades.healStrongPercent": { en: "Heal upgrade “Stronger healing”: extra healing per rank, %", ru: "Улучшение «Лечение сильнее»: насколько больше лечит за ранг, %" },
+ "upgrades.healWidePercent": { en: "Heal upgrade “Wider healing”: wider circle per rank, %", ru: "Улучшение «Лечение шире»: насколько шире круг за ранг, %" },
+ "upgrades.healLowPercent": { en: "Heal upgrade “Healing the weak”: extra healing below half health per rank, %", ru: "Улучшение «Лечение слабых»: насколько сильнее лечит карты с здоровьем меньше половины за ранг, %" },
+ "upgrades.healWorkPercent": { en: "Heal upgrade “Healing the work”: share of healing the work gets per rank, %", ru: "Улучшение «Лечение работы»: какую долю лечения получает работа за ранг, %" },
+ "upgrades.healQuickCut": { en: "Heal upgrade “Quicker healing”: shorter cooldown per rank, %", ru: "Улучшение «Лечение чаще»: на сколько процентов быстрее готово за ранг" },
+ "upgrades.shotStrongPercent": { en: "Shot upgrade “Stronger shot”: extra damage per rank, %", ru: "Улучшение «Выстрел сильнее»: насколько больше урон за ранг, %" },
+ "upgrades.shotQuickCut": { en: "Shot upgrade “Quicker shot”: shorter cooldown per rank, %", ru: "Улучшение «Выстрел чаще»: на сколько процентов быстрее готов за ранг" },
+ "upgrades.shotVolleyPercent": { en: "Shot upgrade “Volley”: damage share of each extra shot, %", ru: "Улучшение «Залп»: какую долю урона несёт каждый добавочный выстрел, %" },
+ "upgrades.shotVolleySpread": { en: "Shot upgrade “Volley”: how far extra shots spread, %", ru: "Улучшение «Залп»: на сколько расходятся добавочные выстрелы (наклон), %" },
+ "upgrades.areaStrongPercent": { en: "Area upgrade “Stronger strike”: extra damage per rank, %", ru: "Улучшение «Удар сильнее»: насколько больше урон по площади за ранг, %" },
+ "upgrades.areaQuickCut": { en: "Area upgrade “Quicker strike”: shorter cooldown per rank, %", ru: "Улучшение «Удар чаще»: на сколько процентов быстрее готов за ранг" },
+ "upgrades.areaPull": { en: "Area upgrade “Pulling strike”: pull per rank, thousandths of a cell", ru: "Улучшение «Удар притягивает»: на сколько притягивает за ранг, тысячных клетки" },
+ "upgrades.dashStrongPercent": { en: "Dash upgrade “Stronger dash”: extra damage per rank, %", ru: "Улучшение «Рывок сильнее»: насколько больше урон за ранг, %" },
+ "upgrades.dashQuickCut": { en: "Dash upgrade “Quicker dash”: shorter cooldown per rank, %", ru: "Улучшение «Рывок чаще»: на сколько процентов быстрее готов за ранг" },
+ "upgrades.dashWidePercent": { en: "Dash upgrade “Wider dash”: wider landing strike per rank, %", ru: "Улучшение «Рывок шире»: насколько шире удар в конце рывка за ранг, %" },
+ "upgrades.slowQuickCut": { en: "Slow upgrade “Quicker slowing”: shorter cooldown per rank, %", ru: "Улучшение «Замедление чаще»: на сколько процентов быстрее готово за ранг" },
+ "upgrades.slowHitPercent": { en: "Slow upgrade “Hurting slowing”: damage share per rank, %", ru: "Улучшение «Замедление ранит»: какую долю урона получают замедляемые за ранг, %" },
+ "upgrades.slowDeepPercent": { en: "Slow upgrade “Deeper slowing”: slower walking per rank, %", ru: "Улучшение «Замедление глубже»: на сколько процентов медленнее идут замедлённые за ранг" },
+ "upgrades.shieldWidePercent": { en: "Shield upgrade “Wider shield”: wider circle per rank, %", ru: "Улучшение «Щит шире»: насколько шире круг за ранг, %" },
+ "upgrades.shieldLongPercent": { en: "Shield upgrade “Longer shield”: longer duration per rank, %", ru: "Улучшение «Щит дольше»: насколько дольше держится за ранг, %" },
+ "upgrades.shieldQuickCut": { en: "Shield upgrade “Quicker shield”: shorter cooldown per rank, %", ru: "Улучшение «Щит чаще»: на сколько процентов быстрее готов за ранг" },
+ "upgrades.shieldReflectPercent": { en: "Shield upgrade “Returning shield”: share of absorbed damage returned per rank, %", ru: "Улучшение «Щит возвращает удар»: какая доля поглощённого уходит обратно за ранг, %" },
+ "upgrades.dashShieldPercent": { en: "Combo “Dash with a shield”: share of a normal shield for cards near the landing spot per rank, %", ru: "Сочетание «Рывок со щитом»: какую долю обычного щита получают карты у места приземления за ранг, %" },
+ "upgrades.shieldHealsPercent": { en: "Combo “Shield that heals”: share of absorbed damage turned into healing per rank, %", ru: "Сочетание «Щит лечит»: какую долю поглощённого урона щит возвращает здоровьем за ранг, %" },
+ "upgrades.areaFar": { en: "Combo “Strike from afar”: how much farther the strike lands per rank, thousandths of a cell", ru: "Сочетание «Удар издалека»: на сколько дальше от карты бьёт удар за ранг, тысячных клетки" },
+ "upgrades.dashSweepPercent": { en: "Combo “Dash that strikes on the way”: share of dash damage along the path per rank, %", ru: "Сочетание «Рывок бьёт по пути»: какую долю урона рывка получают вредители по пути за ранг, %" },
+ "upgrades.dashHealsPercent": { en: "Combo “Dash that heals”: share of a normal heal per rank, %", ru: "Сочетание «Рывок лечит»: какую долю обычного лечения получают карты на пути за ранг, %" },
+ "upgrades.shieldKnock": { en: "Combo “Shield that pushes”: knockback per rank, thousandths of a cell", ru: "Сочетание «Щит отбрасывает»: на сколько отбрасывает за ранг, тысячных клетки" },
 });
 Object.assign(BALANCE_SUB, {
  "upgrades.menuSize": "upgrades3",
@@ -1674,7 +1735,222 @@ Object.assign(BALANCE_SUB, {
  "upgrades.stickyWaveSteps": "upgrades3",
  "upgrades.stickyTrailSteps": "upgrades3",
  "upgrades.slowingShotSteps": "upgrades3",
+ "upgrades.throwWidePercent": "upgrades3",
+ "upgrades.throwStrongPercent": "upgrades3",
+ "upgrades.throwSlowSteps": "upgrades3",
+ "upgrades.throwFarPercent": "upgrades3",
+ "upgrades.throwQuickCut": "upgrades3",
+ "upgrades.healStrongPercent": "upgrades3",
+ "upgrades.healWidePercent": "upgrades3",
+ "upgrades.healLowPercent": "upgrades3",
+ "upgrades.healWorkPercent": "upgrades3",
+ "upgrades.healQuickCut": "upgrades3",
+ "upgrades.shotStrongPercent": "upgrades3",
+ "upgrades.shotQuickCut": "upgrades3",
+ "upgrades.shotVolleyPercent": "upgrades3",
+ "upgrades.shotVolleySpread": "upgrades3",
+ "upgrades.areaStrongPercent": "upgrades3",
+ "upgrades.areaQuickCut": "upgrades3",
+ "upgrades.areaPull": "upgrades3",
+ "upgrades.dashStrongPercent": "upgrades3",
+ "upgrades.dashQuickCut": "upgrades3",
+ "upgrades.dashWidePercent": "upgrades3",
+ "upgrades.slowQuickCut": "upgrades3",
+ "upgrades.slowHitPercent": "upgrades3",
+ "upgrades.slowDeepPercent": "upgrades3",
+ "upgrades.shieldWidePercent": "upgrades3",
+ "upgrades.shieldLongPercent": "upgrades3",
+ "upgrades.shieldQuickCut": "upgrades3",
+ "upgrades.shieldReflectPercent": "upgrades3",
+ "upgrades.dashShieldPercent": "upgrades3",
+ "upgrades.shieldHealsPercent": "upgrades3",
+ "upgrades.areaFar": "upgrades3",
+ "upgrades.dashSweepPercent": "upgrades3",
+ "upgrades.dashHealsPercent": "upgrades3",
+ "upgrades.shieldKnock": "upgrades3",
 });
-BALANCE_SUB_NAMES.upgrades = { upgrades3: { en: "Upgrades version 3", ru: "Улучшения версии 3" } };
-BALANCE_GROUPS.splice(BALANCE_GROUPS.findIndex((g) => g.key === "hard"), 0, { key: "upgrades", name: { en: "Upgrades version 3", ru: "Улучшения версии 3" } });
+BALANCE_SUB_NAMES.upgrades = { upgrades3: { en: "Upgrades", ru: "Улучшения" } };
+BALANCE_GROUPS.splice(BALANCE_GROUPS.findIndex((g) => g.key === "hard"), 0, { key: "upgrades", name: { en: "Upgrades", ru: "Улучшения" } });
 BALANCE_ORDER.push("upgrades.menuSize", "upgrades.rankMax", "upgrades.comboNeed", "upgrades.chainOrder", "upgrades.pickAny", "upgrades.freeEvery", "upgrades.genHit", "upgrades.genHealth", "upgrades.genArmor", "upgrades.genReach", "upgrades.genSpeed", "upgrades.genStand", "upgrades.shotPierce", "upgrades.shotRangePercent", "upgrades.areaWidePercent", "upgrades.areaKnock", "upgrades.dashLongPercent", "upgrades.dashTwicePercent", "upgrades.slowWidePercent", "upgrades.slowLongPercent", "upgrades.shieldStrongPercent", "upgrades.stickyWaveSteps", "upgrades.stickyTrailSteps", "upgrades.slowingShotSteps");
+BALANCE_ORDER.push("upgrades.throwWidePercent", "upgrades.throwStrongPercent", "upgrades.throwSlowSteps", "upgrades.throwFarPercent", "upgrades.throwQuickCut", "upgrades.healStrongPercent", "upgrades.healWidePercent", "upgrades.healLowPercent", "upgrades.healWorkPercent", "upgrades.healQuickCut");
+BALANCE_ORDER.push("upgrades.shotStrongPercent", "upgrades.shotQuickCut", "upgrades.shotVolleyPercent", "upgrades.shotVolleySpread", "upgrades.areaStrongPercent", "upgrades.areaQuickCut", "upgrades.areaPull", "upgrades.dashStrongPercent", "upgrades.dashQuickCut", "upgrades.dashWidePercent", "upgrades.slowQuickCut", "upgrades.slowHitPercent", "upgrades.slowDeepPercent", "upgrades.shieldWidePercent", "upgrades.shieldLongPercent", "upgrades.shieldQuickCut", "upgrades.shieldReflectPercent");
+BALANCE_ORDER.push("upgrades.dashShieldPercent", "upgrades.shieldHealsPercent", "upgrades.areaFar", "upgrades.dashSweepPercent", "upgrades.dashHealsPercent", "upgrades.shieldKnock");
+
+// Оружие (план `TASKS-DEFENCE-WEAPONS.md`): подписи чисел группы «weapons».
+BALANCE_LABELS["weapons.on"] = { en: "Weapons: on (1 yes, 0 no)", ru: "Оружие включено: 1 — да, 0 — нет" };
+BALANCE_LABELS["weapons.slots"] = { en: "Weapons: slots per card", ru: "Слотов оружия у карты" };
+BALANCE_LABELS["weapons.dropSmall"] = { en: "Weapons: drop chance from a small pest, per mille", ru: "Шанс выпадения оружия с мелкого вредителя, в тысячных" };
+BALANCE_LABELS["weapons.dropBig"] = { en: "Weapons: drop chance from a big pest (thief, alpha, queen, cat), per mille", ru: "Шанс выпадения оружия с крупного вредителя (вор, вожак, матка, кот), в тысячных" };
+BALANCE_LABELS["weapons.dropLife"] = { en: "Weapons: how long a weapon lies on the floor", ru: "Сколько оружие лежит на полу" };
+BALANCE_LABELS["weapons.dropHold"] = { en: "Weapons: how long a dropped weapon cannot be picked up", ru: "Сколько выброшенное оружие нельзя подобрать" };
+BALANCE_LABELS["weapons.pickupReach"] = { en: "Weapons: pickup distance", ru: "На каком расстоянии оружие подбирается" };
+BALANCE_LABELS["weapons.levelDamage"] = { en: "Weapons: damage added per level above the first, %", ru: "Прибавка к урону оружия за уровень выше первого, %" };
+BALANCE_LABELS["weapons.crossbowCharges"] = { en: "Crossbow: charges", ru: "Арбалет: зарядов" };
+BALANCE_LABELS["weapons.crossbowPeriod"] = { en: "Crossbow: steps between shots", ru: "Арбалет: шагов между выстрелами" };
+BALANCE_LABELS["weapons.crossbowDamage"] = { en: "Crossbow: bolt damage, % of a card's blow", ru: "Арбалет: урон болта, % от удара карты" };
+BALANCE_LABELS["weapons.crossbowSpeed"] = { en: "Crossbow: bolt speed", ru: "Арбалет: скорость болта" };
+BALANCE_LABELS["weapons.crossbowLife"] = { en: "Crossbow: how long a bolt flies", ru: "Арбалет: сколько шагов летит болт" };
+BALANCE_LABELS["weapons.crossbowPierce"] = { en: "Crossbow: pests a bolt pierces at level 1", ru: "Арбалет: сколько вредителей пробивает болт на первом уровне" };
+BALANCE_LABELS["weapons.crossbowPierceStep"] = { en: "Crossbow: extra pierce per level", ru: "Арбалет: прибавка к пробиванию за уровень" };
+BALANCE_LABELS["weapons.shotgunCharges"] = { en: "Shotgun: charges", ru: "Дробовик: зарядов" };
+BALANCE_LABELS["weapons.shotgunPeriod"] = { en: "Shotgun: steps between shots", ru: "Дробовик: шагов между выстрелами" };
+BALANCE_LABELS["weapons.shotgunDamage"] = { en: "Shotgun: damage of one pellet, % of a card's blow", ru: "Дробовик: урон осколка, % от удара карты" };
+BALANCE_LABELS["weapons.shotgunSpeed"] = { en: "Shotgun: pellet speed", ru: "Дробовик: скорость осколка" };
+BALANCE_LABELS["weapons.shotgunLife"] = { en: "Shotgun: how long a pellet flies (range)", ru: "Дробовик: сколько шагов летит осколок (дальность)" };
+BALANCE_LABELS["weapons.shotgunPellets"] = { en: "Shotgun: pellets per shot at level 1", ru: "Дробовик: осколков за выстрел на первом уровне" };
+BALANCE_LABELS["weapons.shotgunPelletsStep"] = { en: "Shotgun: extra pellets per level", ru: "Дробовик: прибавка к осколкам за уровень" };
+BALANCE_LABELS["weapons.shotgunSpread"] = { en: "Shotgun: fan spread, %", ru: "Дробовик: разброс веера, %" };
+Object.assign(BALANCE_SUB, {
+ "weapons.on": "weapons1",
+ "weapons.slots": "weapons1",
+ "weapons.dropSmall": "weapons1",
+ "weapons.dropBig": "weapons1",
+ "weapons.dropLife": "weapons1",
+ "weapons.dropHold": "weapons1",
+ "weapons.pickupReach": "weapons1",
+ "weapons.levelDamage": "weapons1",
+ "weapons.crossbowCharges": "weapons1",
+ "weapons.crossbowPeriod": "weapons1",
+ "weapons.crossbowDamage": "weapons1",
+ "weapons.crossbowSpeed": "weapons1",
+ "weapons.crossbowLife": "weapons1",
+ "weapons.crossbowPierce": "weapons1",
+ "weapons.crossbowPierceStep": "weapons1",
+ "weapons.shotgunCharges": "weapons1",
+ "weapons.shotgunPeriod": "weapons1",
+ "weapons.shotgunDamage": "weapons1",
+ "weapons.shotgunSpeed": "weapons1",
+ "weapons.shotgunLife": "weapons1",
+ "weapons.shotgunPellets": "weapons1",
+ "weapons.shotgunPelletsStep": "weapons1",
+ "weapons.shotgunSpread": "weapons1"
+});
+BALANCE_SUB_NAMES.weapons = { weapons1: { en: "Weapons", ru: "Оружие" } };
+BALANCE_GROUPS.splice(BALANCE_GROUPS.findIndex((g) => g.key === "hard"), 0, { key: "weapons", name: { en: "Weapons", ru: "Оружие" } });
+BALANCE_ORDER.push("weapons.on", "weapons.slots", "weapons.dropSmall", "weapons.dropBig", "weapons.dropLife", "weapons.dropHold", "weapons.pickupReach", "weapons.levelDamage", "weapons.crossbowCharges", "weapons.crossbowPeriod", "weapons.crossbowDamage", "weapons.crossbowSpeed", "weapons.crossbowLife", "weapons.crossbowPierce", "weapons.crossbowPierceStep", "weapons.shotgunCharges", "weapons.shotgunPeriod", "weapons.shotgunDamage", "weapons.shotgunSpeed", "weapons.shotgunLife", "weapons.shotgunPellets", "weapons.shotgunPelletsStep", "weapons.shotgunSpread");
+
+BALANCE_LABELS["weapons.dropPity"] = { en: "Weapons: chance added by each pest in a row without a drop, per mille", ru: "Оружие: сколько к шансу выпадения прибавляет каждый вредитель подряд без выпадения, в тысячных" };
+BALANCE_LABELS["weapons.dropPityMax"] = { en: "Weapons: most the pity can add to the drop chance, per mille", ru: "Оружие: сколько всего может прибавить такая прибавка, в тысячных" };
+BALANCE_LABELS["weapons.crossbowFrom"] = { en: "Crossbow: first wave it can drop (from 0)", ru: "Арбалет: с какой волны (с нуля) может выпасть" };
+BALANCE_LABELS["weapons.shotgunFrom"] = { en: "Shotgun: first wave it can drop (from 0)", ru: "Дробовик: с какой волны (с нуля) может выпасть" };
+Object.assign(BALANCE_SUB, {"weapons.dropPity": "weapons1", "weapons.dropPityMax": "weapons1", "weapons.crossbowFrom": "weapons1", "weapons.shotgunFrom": "weapons1"});
+BALANCE_ORDER.push("weapons.dropPity", "weapons.dropPityMax", "weapons.crossbowFrom", "weapons.shotgunFrom");
+
+BALANCE_LABELS["weapons.boomerangFrom"] = { en: "Boomerang: first wave it can drop (from 0)", ru: "С какой волны (с нуля) бумеранг может выпасть" };
+BALANCE_LABELS["weapons.boomerangCharges"] = { en: "Boomerang: charges", ru: "Зарядов у бумеранга" };
+BALANCE_LABELS["weapons.boomerangPeriod"] = { en: "Boomerang: steps between throws", ru: "Шагов между бросками бумеранга" };
+BALANCE_LABELS["weapons.boomerangDamage"] = { en: "Boomerang: damage, % of a card's blow", ru: "Урон бумеранга, в процентах от удара карты" };
+BALANCE_LABELS["weapons.boomerangSpeed"] = { en: "Boomerang: speed", ru: "Скорость бумеранга" };
+BALANCE_LABELS["weapons.boomerangLife"] = { en: "Boomerang: steps from the card to the turn", ru: "Сколько шагов бумеранг летит от карты до разворота" };
+BALANCE_LABELS["weapons.boomerangPierce"] = { en: "Boomerang: pests pierced on one pass", ru: "Сколько вредителей бумеранг пробивает за пролёт" };
+BALANCE_LABELS["weapons.iceFrom"] = { en: "Ice staff: first wave it can drop (from 0)", ru: "С какой волны (с нуля) ледяной посох может выпасть" };
+BALANCE_LABELS["weapons.iceCharges"] = { en: "Ice staff: charges", ru: "Зарядов у ледяного посоха" };
+BALANCE_LABELS["weapons.icePeriod"] = { en: "Ice staff: steps between shots", ru: "Шагов между выстрелами ледяного посоха" };
+BALANCE_LABELS["weapons.iceDamage"] = { en: "Ice staff: shot damage, % of a card's blow", ru: "Урон выстрела ледяного посоха, в процентах от удара карты" };
+BALANCE_LABELS["weapons.iceSpeed"] = { en: "Ice staff: shot speed", ru: "Скорость выстрела ледяного посоха" };
+BALANCE_LABELS["weapons.iceLife"] = { en: "Ice staff: how long a shot flies", ru: "Сколько шагов летит выстрел ледяного посоха" };
+BALANCE_LABELS["weapons.iceSlow"] = { en: "Ice staff: slow steps at level 1", ru: "Сколько шагов замедление от ледяного посоха на первом уровне" };
+BALANCE_LABELS["weapons.iceSlowStep"] = { en: "Ice staff: extra slow steps per level", ru: "Прибавка к замедлению за уровень выше первого" };
+BALANCE_LABELS["weapons.iceFrozen"] = { en: "Ice staff: bonus damage on frozen pests, %", ru: "На сколько процентов сильнее бьёт посох замороженных" };
+BALANCE_LABELS["weapons.chainFrom"] = { en: "Chain lightning: first wave it can drop (from 0)", ru: "С какой волны (с нуля) цепная молния может выпасть" };
+BALANCE_LABELS["weapons.chainCharges"] = { en: "Chain lightning: charges", ru: "Зарядов у цепной молнии" };
+BALANCE_LABELS["weapons.chainPeriod"] = { en: "Chain lightning: steps between strikes", ru: "Шагов между разрядами цепной молнии" };
+BALANCE_LABELS["weapons.chainDamage"] = { en: "Chain lightning: first strike damage, % of a card's blow", ru: "Урон первого разряда, в процентах от удара карты" };
+BALANCE_LABELS["weapons.chainReach"] = { en: "Chain lightning: how far from the card it takes a target", ru: "На каком расстоянии от карты молния берёт цель" };
+BALANCE_LABELS["weapons.chainJumps"] = { en: "Chain lightning: jumps at level 1", ru: "Сколько раз разряд перескакивает на первом уровне" };
+BALANCE_LABELS["weapons.chainJumpsStep"] = { en: "Chain lightning: extra jumps per level", ru: "Прибавка к прыжкам за уровень выше первого" };
+BALANCE_LABELS["weapons.chainRadius"] = { en: "Chain lightning: jump distance", ru: "На какое расстояние разряд перескакивает" };
+BALANCE_LABELS["weapons.chainFalloff"] = { en: "Chain lightning: damage kept after each jump, %", ru: "Сколько урона остаётся после каждого прыжка, в процентах" };
+BALANCE_LABELS["weapons.potsFrom"] = { en: "Fire pots: first wave they can drop (from 0)", ru: "С какой волны (с нуля) огненные горшки могут выпасть" };
+BALANCE_LABELS["weapons.potsCharges"] = { en: "Fire pots: charges", ru: "Зарядов у огненных горшков" };
+BALANCE_LABELS["weapons.potsPeriod"] = { en: "Fire pots: steps between throws", ru: "Шагов между бросками горшка" };
+BALANCE_LABELS["weapons.potsDamage"] = { en: "Fire pots: blast damage, % of a card's blow", ru: "Урон взрыва горшка, в процентах от удара карты" };
+BALANCE_LABELS["weapons.potsRadius"] = { en: "Fire pots: blast radius at level 1", ru: "Радиус взрыва горшка на первом уровне" };
+BALANCE_LABELS["weapons.potsRadiusStep"] = { en: "Fire pots: extra radius per level", ru: "Прибавка к радиусу взрыва за уровень" };
+BALANCE_LABELS["weapons.potsSpeed"] = { en: "Fire pots: flight speed", ru: "Скорость полёта горшка" };
+BALANCE_LABELS["weapons.potsRange"] = { en: "Fire pots: throw range", ru: "На какое расстояние от карты летит горшок" };
+BALANCE_LABELS["weapons.potsFireLife"] = { en: "Fire pots: puddle burn steps at level 1", ru: "Сколько шагов горит лужа на первом уровне" };
+BALANCE_LABELS["weapons.potsFireLifeStep"] = { en: "Fire pots: extra burn steps per level", ru: "Прибавка ко времени горения за уровень" };
+BALANCE_LABELS["weapons.potsFireDamage"] = { en: "Fire pots: puddle damage per tick, % of a card's blow", ru: "Урон лужи за тик, в процентах от удара карты" };
+BALANCE_LABELS["weapons.potsFireEvery"] = { en: "Fire pots: steps between puddle ticks", ru: "Шагов между тиками лужи" };
+BALANCE_LABELS["weapons.potsFireRadius"] = { en: "Fire pots: puddle radius", ru: "Радиус горящей лужи" };
+BALANCE_LABELS["weapons.laserFrom"] = { en: "Laser: first wave it can drop (from 0)", ru: "С какой волны (с нуля) лазер может выпасть" };
+BALANCE_LABELS["weapons.laserCharges"] = { en: "Laser: charges (one beam tick each)", ru: "Зарядов у лазера (каждый заряд — один тик луча)" };
+BALANCE_LABELS["weapons.laserPeriod"] = { en: "Laser: steps between beam ticks", ru: "Шагов между тиками луча" };
+BALANCE_LABELS["weapons.laserDamage"] = { en: "Laser: tick damage, % of a card's blow", ru: "Урон тика луча, в процентах от удара карты" };
+BALANCE_LABELS["weapons.laserReach"] = { en: "Laser: reach at level 1", ru: "Дальность лазера на первом уровне" };
+BALANCE_LABELS["weapons.laserReachStep"] = { en: "Laser: extra reach per level", ru: "Прибавка к дальности лазера за уровень" };
+BALANCE_LABELS["weapons.laserHeatStep"] = { en: "Laser: damage growth per tick on one target, %", ru: "На сколько процентов растёт урон луча с каждым тиком на одной цели" };
+BALANCE_LABELS["weapons.laserHeatMax"] = { en: "Laser: most ticks the beam can heat up", ru: "Сколько тиков подряд луч может нагреваться" };
+BALANCE_LABELS["weapons.minesFrom"] = { en: "Mines: first wave they can drop (from 0)", ru: "С какой волны (с нуля) мины могут выпасть" };
+BALANCE_LABELS["weapons.minesCharges"] = { en: "Mines: charges", ru: "Зарядов у мин" };
+BALANCE_LABELS["weapons.minesPeriod"] = { en: "Mines: steps between laying", ru: "Шагов между постановками мины" };
+BALANCE_LABELS["weapons.minesDamage"] = { en: "Mines: blast damage, % of a card's blow", ru: "Урон взрыва мины, в процентах от удара карты" };
+BALANCE_LABELS["weapons.minesRadius"] = { en: "Mines: blast radius", ru: "Радиус взрыва мины" };
+BALANCE_LABELS["weapons.minesTrigger"] = { en: "Mines: distance that sets a mine off", ru: "На каком расстоянии от мины вредитель её взрывает" };
+BALANCE_LABELS["weapons.minesLife"] = { en: "Mines: steps a mine waits", ru: "Сколько шагов мина лежит, если никто не подошёл" };
+BALANCE_LABELS["weapons.minesMax"] = { en: "Mines: most mines on the field", ru: "Сколько мин одновременно на поле" };
+BALANCE_LABELS["weapons.minesRange"] = { en: "Mines: how far from the card it is laid", ru: "На какое расстояние от карты кладётся мина" };
+BALANCE_LABELS["weapons.minesSight"] = { en: "Mines: how far it sees a target", ru: "На каком расстоянии от карты оружие ставит мину (видит цель)" };
+BALANCE_LABELS["weapons.flameFrom"] = { en: "Flamethrower: first wave it can drop (from 0)", ru: "С какой волны (с нуля) огнемёт может выпасть" };
+BALANCE_LABELS["weapons.flameCharges"] = { en: "Flamethrower: charges (one flame tick each)", ru: "Зарядов у огнемёта (каждый заряд — один тик огня)" };
+BALANCE_LABELS["weapons.flamePeriod"] = { en: "Flamethrower: steps between ticks", ru: "Шагов между тиками огнемёта" };
+BALANCE_LABELS["weapons.flameDamage"] = { en: "Flamethrower: tick damage, % of a card's blow", ru: "Урон тика огнемёта, в процентах от удара карты" };
+BALANCE_LABELS["weapons.flameReach"] = { en: "Flamethrower: reach at level 1", ru: "Дальность огнемёта на первом уровне" };
+BALANCE_LABELS["weapons.flameReachStep"] = { en: "Flamethrower: extra reach per level", ru: "Прибавка к дальности огнемёта за уровень" };
+BALANCE_LABELS["weapons.flameCone"] = { en: "Flamethrower: cone width as cosine of the half angle, % (lower is wider)", ru: "Ширина конуса огня: косинус полуугла в процентах (меньше — шире)" };
+BALANCE_LABELS["weapons.ramFrom"] = { en: "Ram: first wave it can drop (from 0)", ru: "С какой волны (с нуля) таран может выпасть" };
+BALANCE_LABELS["weapons.ramCharges"] = { en: "Ram: charges", ru: "Зарядов у тарана" };
+BALANCE_LABELS["weapons.ramPeriod"] = { en: "Ram: steps between rushes", ru: "Шагов между рывками тарана" };
+BALANCE_LABELS["weapons.ramDamage"] = { en: "Ram: damage to each pest hit, % of a card's blow", ru: "Урон тарана каждому задетому, в процентах от удара карты" };
+BALANCE_LABELS["weapons.ramLength"] = { en: "Ram: rush length at level 1", ru: "Длина рывка тарана на первом уровне" };
+BALANCE_LABELS["weapons.ramLengthStep"] = { en: "Ram: extra length per level", ru: "Прибавка к длине рывка за уровень" };
+BALANCE_LABELS["weapons.ramWidth"] = { en: "Ram: width of the band it hits", ru: "Ширина полосы, в которой таран задевает вредителей" };
+BALANCE_LABELS["weapons.ramKnock"] = { en: "Ram: knockback of those hit", ru: "На сколько таран отбрасывает задетых" };
+BALANCE_LABELS["weapons.ramGuard"] = { en: "Ram: steps of protection after the rush", ru: "Сколько шагов карта защищена после рывка" };
+BALANCE_LABELS["weapons.ramShield"] = { en: "Ram: damage the protection absorbs", ru: "Сколько урона поглощает защита после рывка" };
+BALANCE_LABELS["weapons.ramRange"] = { en: "Ram: how far it sees a target", ru: "На каком расстоянии от карты таран видит цель" };
+BALANCE_LABELS["weapons.magnetFrom"] = { en: "Magnet: first wave it can drop (from 0)", ru: "С какой волны (с нуля) магнит может выпасть" };
+BALANCE_LABELS["weapons.magnetCharges"] = { en: "Magnet: charges (one pull each)", ru: "Зарядов у магнита (каждый — один рывок притяжения)" };
+BALANCE_LABELS["weapons.magnetPeriod"] = { en: "Magnet: steps between pulls", ru: "Шагов между рывками притяжения" };
+BALANCE_LABELS["weapons.magnetRadius"] = { en: "Magnet: pull radius at level 1", ru: "Радиус притяжения магнита на первом уровне" };
+BALANCE_LABELS["weapons.magnetRadiusStep"] = { en: "Magnet: extra radius per level", ru: "Прибавка к радиусу магнита за уровень" };
+BALANCE_LABELS["weapons.magnetPull"] = { en: "Magnet: how far one pull drags pests", ru: "На сколько магнит подтягивает вредителей за рывок" };
+BALANCE_LABELS["weapons.magnetLootPull"] = { en: "Magnet: how far per step it drags dust and weapons", ru: "На сколько за шаг магнит подтягивает пыль и оружие с пола" };
+BALANCE_LABELS["weapons.magnetHold"] = { en: "Magnet: steps a max-level magnet keeps pests slowed", ru: "Сколько шагов предельный магнит держит вредителей замедленными" };
+BALANCE_LABELS["weapons.magnetSynergy"] = { en: "Magnet: bonus to mines, pots and lightning, %", ru: "На сколько процентов магнит усиливает мины, горшки и молнию" };
+BALANCE_LABELS["weapons.fireVsDamp"] = { en: "Fire: damage vs damp, %", ru: "Во сколько процентов огонь бьёт сырость" };
+Object.assign(BALANCE_SUB, {"weapons.boomerangFrom": "weapons1", "weapons.boomerangCharges": "weapons1", "weapons.boomerangPeriod": "weapons1", "weapons.boomerangDamage": "weapons1", "weapons.boomerangSpeed": "weapons1", "weapons.boomerangLife": "weapons1", "weapons.boomerangPierce": "weapons1", "weapons.iceFrom": "weapons1", "weapons.iceCharges": "weapons1", "weapons.icePeriod": "weapons1", "weapons.iceDamage": "weapons1", "weapons.iceSpeed": "weapons1", "weapons.iceLife": "weapons1", "weapons.iceSlow": "weapons1", "weapons.iceSlowStep": "weapons1", "weapons.iceFrozen": "weapons1", "weapons.chainFrom": "weapons1", "weapons.chainCharges": "weapons1", "weapons.chainPeriod": "weapons1", "weapons.chainDamage": "weapons1", "weapons.chainReach": "weapons1", "weapons.chainJumps": "weapons1", "weapons.chainJumpsStep": "weapons1", "weapons.chainRadius": "weapons1", "weapons.chainFalloff": "weapons1", "weapons.potsFrom": "weapons1", "weapons.potsCharges": "weapons1", "weapons.potsPeriod": "weapons1", "weapons.potsDamage": "weapons1", "weapons.potsRadius": "weapons1", "weapons.potsRadiusStep": "weapons1", "weapons.potsSpeed": "weapons1", "weapons.potsRange": "weapons1", "weapons.potsFireLife": "weapons1", "weapons.potsFireLifeStep": "weapons1", "weapons.potsFireDamage": "weapons1", "weapons.potsFireEvery": "weapons1", "weapons.potsFireRadius": "weapons1", "weapons.laserFrom": "weapons1", "weapons.laserCharges": "weapons1", "weapons.laserPeriod": "weapons1", "weapons.laserDamage": "weapons1", "weapons.laserReach": "weapons1", "weapons.laserReachStep": "weapons1", "weapons.laserHeatStep": "weapons1", "weapons.laserHeatMax": "weapons1", "weapons.minesFrom": "weapons1", "weapons.minesCharges": "weapons1", "weapons.minesPeriod": "weapons1", "weapons.minesDamage": "weapons1", "weapons.minesRadius": "weapons1", "weapons.minesTrigger": "weapons1", "weapons.minesLife": "weapons1", "weapons.minesMax": "weapons1", "weapons.minesRange": "weapons1", "weapons.minesSight": "weapons1", "weapons.flameFrom": "weapons1", "weapons.flameCharges": "weapons1", "weapons.flamePeriod": "weapons1", "weapons.flameDamage": "weapons1", "weapons.flameReach": "weapons1", "weapons.flameReachStep": "weapons1", "weapons.flameCone": "weapons1", "weapons.ramFrom": "weapons1", "weapons.ramCharges": "weapons1", "weapons.ramPeriod": "weapons1", "weapons.ramDamage": "weapons1", "weapons.ramLength": "weapons1", "weapons.ramLengthStep": "weapons1", "weapons.ramWidth": "weapons1", "weapons.ramKnock": "weapons1", "weapons.ramGuard": "weapons1", "weapons.ramShield": "weapons1", "weapons.ramRange": "weapons1", "weapons.magnetFrom": "weapons1", "weapons.magnetCharges": "weapons1", "weapons.magnetPeriod": "weapons1", "weapons.magnetRadius": "weapons1", "weapons.magnetRadiusStep": "weapons1", "weapons.magnetPull": "weapons1", "weapons.magnetLootPull": "weapons1", "weapons.magnetHold": "weapons1", "weapons.magnetSynergy": "weapons1", "weapons.fireVsDamp": "weapons1"});
+BALANCE_ORDER.push("weapons.boomerangFrom", "weapons.boomerangCharges", "weapons.boomerangPeriod", "weapons.boomerangDamage", "weapons.boomerangSpeed", "weapons.boomerangLife", "weapons.boomerangPierce", "weapons.iceFrom", "weapons.iceCharges", "weapons.icePeriod", "weapons.iceDamage", "weapons.iceSpeed", "weapons.iceLife", "weapons.iceSlow", "weapons.iceSlowStep", "weapons.iceFrozen", "weapons.chainFrom", "weapons.chainCharges", "weapons.chainPeriod", "weapons.chainDamage", "weapons.chainReach", "weapons.chainJumps", "weapons.chainJumpsStep", "weapons.chainRadius", "weapons.chainFalloff", "weapons.potsFrom", "weapons.potsCharges", "weapons.potsPeriod", "weapons.potsDamage", "weapons.potsRadius", "weapons.potsRadiusStep", "weapons.potsSpeed", "weapons.potsRange", "weapons.potsFireLife", "weapons.potsFireLifeStep", "weapons.potsFireDamage", "weapons.potsFireEvery", "weapons.potsFireRadius", "weapons.laserFrom", "weapons.laserCharges", "weapons.laserPeriod", "weapons.laserDamage", "weapons.laserReach", "weapons.laserReachStep", "weapons.laserHeatStep", "weapons.laserHeatMax", "weapons.minesFrom", "weapons.minesCharges", "weapons.minesPeriod", "weapons.minesDamage", "weapons.minesRadius", "weapons.minesTrigger", "weapons.minesLife", "weapons.minesMax", "weapons.minesRange", "weapons.minesSight", "weapons.flameFrom", "weapons.flameCharges", "weapons.flamePeriod", "weapons.flameDamage", "weapons.flameReach", "weapons.flameReachStep", "weapons.flameCone", "weapons.ramFrom", "weapons.ramCharges", "weapons.ramPeriod", "weapons.ramDamage", "weapons.ramLength", "weapons.ramLengthStep", "weapons.ramWidth", "weapons.ramKnock", "weapons.ramGuard", "weapons.ramShield", "weapons.ramRange", "weapons.magnetFrom", "weapons.magnetCharges", "weapons.magnetPeriod", "weapons.magnetRadius", "weapons.magnetRadiusStep", "weapons.magnetPull", "weapons.magnetLootPull", "weapons.magnetHold", "weapons.magnetSynergy", "weapons.fireVsDamp");
+
+BALANCE_LABELS["weapons.priceCrossbow"] = { en: "Weapon price in the shop: crossbow", ru: "Цена оружия в «Магазине»: арбалет" };
+BALANCE_LABELS["weapons.priceShotgun"] = { en: "Weapon price in the shop: shotgun", ru: "Цена оружия в «Магазине»: дробовик" };
+BALANCE_LABELS["weapons.priceBoomerang"] = { en: "Weapon price in the shop: boomerang", ru: "Цена оружия в «Магазине»: бумеранг" };
+BALANCE_LABELS["weapons.priceIce"] = { en: "Weapon price in the shop: ice staff", ru: "Цена оружия в «Магазине»: ледяной посох" };
+BALANCE_LABELS["weapons.priceChain"] = { en: "Weapon price in the shop: chain lightning", ru: "Цена оружия в «Магазине»: цепная молния" };
+BALANCE_LABELS["weapons.pricePots"] = { en: "Weapon price in the shop: fire pots", ru: "Цена оружия в «Магазине»: огненные горшки" };
+BALANCE_LABELS["weapons.priceLaser"] = { en: "Weapon price in the shop: laser", ru: "Цена оружия в «Магазине»: лазер" };
+BALANCE_LABELS["weapons.priceMines"] = { en: "Weapon price in the shop: mines", ru: "Цена оружия в «Магазине»: мины" };
+BALANCE_LABELS["weapons.priceFlame"] = { en: "Weapon price in the shop: flamethrower", ru: "Цена оружия в «Магазине»: огнемёт" };
+BALANCE_LABELS["weapons.priceRam"] = { en: "Weapon price in the shop: ram", ru: "Цена оружия в «Магазине»: таран" };
+BALANCE_LABELS["weapons.priceMagnet"] = { en: "Weapon price in the shop: magnet", ru: "Цена оружия в «Магазине»: магнит" };
+Object.assign(BALANCE_SUB, {"weapons.priceCrossbow": "weapons1", "weapons.priceShotgun": "weapons1", "weapons.priceBoomerang": "weapons1", "weapons.priceIce": "weapons1", "weapons.priceChain": "weapons1", "weapons.pricePots": "weapons1", "weapons.priceLaser": "weapons1", "weapons.priceMines": "weapons1", "weapons.priceFlame": "weapons1", "weapons.priceRam": "weapons1", "weapons.priceMagnet": "weapons1"});
+BALANCE_ORDER.push("weapons.priceCrossbow", "weapons.priceShotgun", "weapons.priceBoomerang", "weapons.priceIce", "weapons.priceChain", "weapons.pricePots", "weapons.priceLaser", "weapons.priceMines", "weapons.priceFlame", "weapons.priceRam", "weapons.priceMagnet");
+
+BALANCE_LABELS["weapons.smallRare"] = { en: "Weapon tier from small pests: % rare (rest common)", ru: "Ступень оружия от мелких: сколько процентов редкого (остальное обычное)" };
+BALANCE_LABELS["weapons.smallStrong"] = { en: "Weapon tier from small pests: % strong", ru: "Ступень оружия от мелких: сколько процентов сильного" };
+BALANCE_LABELS["weapons.bigRare"] = { en: "Weapon tier from strong enemies: % rare", ru: "Ступень оружия от сильных врагов: сколько процентов редкого" };
+BALANCE_LABELS["weapons.bigStrong"] = { en: "Weapon tier from strong enemies: % strong (rest common)", ru: "Ступень оружия от сильных врагов: сколько процентов сильного (остальное обычное)" };
+BALANCE_LABELS["weapons.bossStrong"] = { en: "Boss: % chance each of its two weapons is strong (rest rare)", ru: "Два оружия босса: сколько процентов, что оружие сильное (остальное редкое)" };
+BALANCE_LABELS["weapons.boughtPercent"] = { en: "Bought weapon damage, % of a found one", ru: "Урон купленного оружия в процентах от найденного" };
+Object.assign(BALANCE_SUB, {"weapons.smallRare": "weapons1", "weapons.smallStrong": "weapons1", "weapons.bigRare": "weapons1", "weapons.bigStrong": "weapons1", "weapons.bossStrong": "weapons1", "weapons.boughtPercent": "weapons1"});
+BALANCE_ORDER.push("weapons.smallRare", "weapons.smallStrong", "weapons.bigRare", "weapons.bigStrong", "weapons.bossStrong", "weapons.boughtPercent");
+
+BALANCE_LABELS["weapons.sellFoundPercent"] = { en: "Found weapon: sale price, % of the kind's price at full charges", ru: "За сколько процентов цены вида продаётся найденное оружие с полными зарядами" };
+BALANCE_LABELS["weapons.sellFoundLevel"] = { en: "Found weapon: sale price bonus per level above the first, %", ru: "Прибавка к цене продажи найденного оружия за уровень выше первого, %" };
+Object.assign(BALANCE_SUB, {"weapons.sellFoundPercent": "weapons1", "weapons.sellFoundLevel": "weapons1"});
+BALANCE_ORDER.push("weapons.sellFoundPercent", "weapons.sellFoundLevel");
+
+BALANCE_LABELS["weapons.enemyHp"] = { en: "Weapons on: extra pest health, %", ru: "Пока оружие включено: прибавка к здоровью вредителей, %" };
+Object.assign(BALANCE_SUB, {"weapons.enemyHp": "weapons1"});
+BALANCE_ORDER.push("weapons.enemyHp");

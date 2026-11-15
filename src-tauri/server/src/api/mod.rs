@@ -955,18 +955,18 @@ pub fn router(service: AppService, config: Config, log_store: AdminLogStore) -> 
                     )),
             )
             .route(
-                "/admin/battles/defence/works",
-                get(handlers::admin_list_defence_works)
-                    .post(handlers::admin_save_defence_work)
+                "/admin/battles/defence/sound",
+                post(handlers::admin_upload_defence_sound)
+                    .route_layer(DefaultBodyLimit::max(1024 * 1024))
                     .route_layer(middleware::from_fn_with_state(
                         config.clone(),
                         auth_middleware,
                     )),
             )
             .route(
-                "/admin/battles/defence/trees",
-                get(handlers::admin_list_defence_trees)
-                    .post(handlers::admin_save_defence_tree)
+                "/admin/battles/defence/works",
+                get(handlers::admin_list_defence_works)
+                    .post(handlers::admin_save_defence_work)
                     .route_layer(middleware::from_fn_with_state(
                         config.clone(),
                         auth_middleware,
@@ -1036,6 +1036,49 @@ pub fn router(service: AppService, config: Config, log_store: AdminLogStore) -> 
                         config.clone(),
                         auth_middleware,
                     )),
+            )
+            // Протокол боя «Обороны работы»: партии, проверка, записи, выгрузка, пакет, проверка по одному.
+            .route(
+                "/admin/battles/defence/protocol/runs",
+                get(handlers::admin_defence_protocol_runs).route_layer(
+                    middleware::from_fn_with_state(config.clone(), auth_middleware),
+                ),
+            )
+            .route(
+                "/admin/battles/defence/protocol/runs/:id/report",
+                get(handlers::admin_defence_protocol_report).route_layer(
+                    middleware::from_fn_with_state(config.clone(), auth_middleware),
+                ),
+            )
+            .route(
+                "/admin/battles/defence/protocol/runs/:id/records",
+                get(handlers::admin_defence_protocol_records).route_layer(
+                    middleware::from_fn_with_state(config.clone(), auth_middleware),
+                ),
+            )
+            .route(
+                "/admin/battles/defence/protocol/runs/:id/export",
+                get(handlers::admin_defence_protocol_export).route_layer(
+                    middleware::from_fn_with_state(config.clone(), auth_middleware),
+                ),
+            )
+            .route(
+                "/admin/battles/defence/protocol/batch",
+                post(handlers::admin_defence_protocol_batch).route_layer(
+                    middleware::from_fn_with_state(config.clone(), auth_middleware),
+                ),
+            )
+            .route(
+                "/admin/battles/defence/protocol/bot-run",
+                post(handlers::admin_defence_protocol_bot_run).route_layer(
+                    middleware::from_fn_with_state(config.clone(), auth_middleware),
+                ),
+            )
+            .route(
+                "/admin/battles/defence/protocol/one-by-one",
+                post(handlers::admin_defence_protocol_one_by_one).route_layer(
+                    middleware::from_fn_with_state(config.clone(), auth_middleware),
+                ),
             )
             // Рубильник и числа режима «Забег».
             .route(

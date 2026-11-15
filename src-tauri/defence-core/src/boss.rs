@@ -12,7 +12,6 @@ use crate::*;
 
 // Числа босса лежат в `State::balance.boss` (значения по умолчанию — в `balance.rs`).
 
-const BOSS_X: i32 = CENTER_X;
 const BOSS_Y: i32 = EDGE + 700;
 
 /// Поправка на размер отряда, в процентах: босс рассчитан на трёх карт (одна
@@ -60,15 +59,27 @@ pub fn kind_for(wave: u8) -> Option<PestKind> {
     }
 }
 
-/// Босс этой волны ещё не выходил: волна не может кончиться.
-pub fn pending(s: &State) -> bool {
-    kind_for(s.wave).is_some() && !s.boss_called
+/// Какой босс в конце волны `wave` в этой партии. Хард: солнечный босс в каждой
+/// `boss_every`-й волне (по умолчанию шестой и двенадцатой).
+pub fn kind_in(s: &State, wave: u8) -> Option<PestKind> {
+    if s.timed() {
+        let every = s.balance.hard.boss_every.clamp(1, 255) as u8;
+        return (wave % every == every - 1).then_some(PestKind::SunBoss);
+    }
+    kind_for(wave)
 }
 
-fn pick_side(seed: &mut u64) -> Side {
+/// Босс этой волны ещё не выходил: волна не может кончиться.
+pub fn pending(s: &State) -> bool {
+    kind_in(s, s.wave).is_some() && !s.boss_called
+}
+
+/// Сторона окна. Хард: нижнего окна нет — оно у самой работы, лучу не от чего отражаться.
+fn pick_side(seed: &mut u64, hard: bool) -> Side {
     match rng::next(seed) % 4 {
         0 => Side::Top,
         1 => Side::Right,
+        2 if hard => Side::Top,
         2 => Side::Bottom,
         _ => Side::Left,
     }
@@ -79,14 +90,20 @@ pub(crate) fn covering(s: &State, ox: i32, oy: i32) -> Option<u8> {
     let r2 = (i64::from(s.balance.pests.sunbeam_block) + FIGHTER_RADIUS as i64).pow(2);
     s.squad
         .iter()
-        .find(|f| !f.fallen && segment_dist2(f.x, f.y, ox, oy, CENTER_X, CENTER_Y) <= r2)
+        .find(|f| !f.fallen && segment_dist2(f.x, f.y, ox, oy, s.room.cx(), s.room.cy()) <= r2)
         .map(|f| f.slot)
 }
 
 /// Выход босса: когда все вредители волны побиты и больше не выйдут.
 pub fn call(s: &mut State, ev: &mut Vec<Event>) {
-    let Some(kind) = kind_for(s.wave) else { return };
-    if s.boss_called || !s.spawns.is_empty() || !s.pests.is_empty() {
+    let Some(kind) = kind_in(s, s.wave) else { return };
+    if s.boss_called {
+        return;
+    }
+    // Спокойный: босс выходит, когда вредители волны побиты. Хард: через `boss_at` шагов,
+    // вредители при этом продолжают выходить.
+    let ready = if s.timed() { s.tick >= s.boss_at } else { s.spawns.is_empty() && s.pests.is_empty() };
+    if !ready {
         return;
     }
     s.boss_called = true;
@@ -96,26 +113,32 @@ pub fn call(s: &mut State, ev: &mut Vec<Event>) {
     s.pests.push(Pest {
         id,
         kind,
-        x: BOSS_X,
+        x: s.room.cx(),
         y: BOSS_Y,
         hp,
         max_hp: hp,
         cooldown: 0,
         target: Target::Work,
         slow_left: 0,
-        brittle: false,
-        wx: BOSS_X,
+        deep: 0,
+        wx: s.room.cx(),
         wy: BOSS_Y,
         blocked: 0,
         drip: 0,
         life: 0,
         speed: waves::FULL,
+        variant: 0,
+        windup: 0,
+        loot: 0,
+        kx: 0,
+        ky: 0,
     });
     let bb = s.balance.boss.clone();
-    let queue = (0..bb.queue.max(1)).map(|_| pick_side(&mut s.seed)).collect();
+    let timed = s.timed();
+    let queue = (0..bb.queue.max(1)).map(|_| pick_side(&mut s.seed, timed)).collect();
     let first = ((bb.intro + bb.period_1) * pace(s) / 100).clamp(1, 65535) as u16;
     s.boss = Some(Boss { id, kind, phase: 0, next_beam: first, next_summon: bb.summon_every.clamp(1, 65535) as u16, queue });
-    ev.push(Event::BossAppears { id, x: BOSS_X, y: BOSS_Y });
+    ev.push(Event::BossAppears { id, x: s.room.cx(), y: BOSS_Y });
 }
 
 /// Один шаг босса: отражения, фаза, лучи, вызов вредителей.
@@ -143,7 +166,7 @@ pub fn act(s: &mut State, ev: &mut Vec<Event>) {
         let m = s.mods.clone();
         for (slot, x, y) in hits {
             if let Some(p) = s.pests.iter_mut().find(|p| p.id == b.id) {
-                hurt_pest(p, &m, &bal, Who::Fighter(slot), bb.reflect_hit, true, ev);
+                hurt_pest(p, &m, &bal, Who::Fighter(slot), bb.reflect_hit, true, Src::Mirror, s.trace, ev);
                 ev.push(Event::Reflected { slot, x, y, bx: p.x, by: p.y });
             }
         }
@@ -167,7 +190,8 @@ pub fn act(s: &mut State, ev: &mut Vec<Event>) {
         let count = if phase >= 2 && s.wave > 0 { bb.last_phase_beams.max(1) } else { 1 };
         for _ in 0..count {
             let side = b.queue.remove(0);
-            let fresh = pick_side(&mut s.seed);
+            let timed = s.timed();
+            let fresh = pick_side(&mut s.seed, timed);
             b.queue.push(fresh);
             fire(s, b.id, side, ev);
         }
@@ -187,7 +211,7 @@ pub fn act(s: &mut State, ev: &mut Vec<Event>) {
 }
 
 fn fire(s: &mut State, boss_id: u32, side: Side, ev: &mut Vec<Event>) {
-    let (x, y) = entry(&mut s.seed, side, s.balance.pests.entry_spread);
+    let (x, y) = entry(s.room, &mut s.seed, side, s.balance.pests.entry_spread);
     let id = s.next_id;
     s.next_id += 1;
     s.pests.push(Pest {
@@ -200,27 +224,33 @@ fn fire(s: &mut State, boss_id: u32, side: Side, ev: &mut Vec<Event>) {
         cooldown: 0,
         target: Target::Work,
         slow_left: 0,
-        brittle: false,
+        deep: 0,
         wx: x,
         wy: y,
         blocked: 0,
         drip: 0,
         life: s.balance.boss.beam_life.clamp(0, 65535) as u16,
         speed: waves::FULL,
+        variant: 0,
+        windup: 0,
+        loot: 0,
+        kx: 0,
+        ky: 0,
     });
     ev.push(Event::BossBeam { id: boss_id, side, x, y });
 }
 
 fn summon(s: &mut State, phase: u8) {
     let at = s.tick + 1;
-    let side = pick_side(&mut s.seed);
+    let timed = s.timed();
+    let side = pick_side(&mut s.seed, timed);
     let bb = &s.balance.boss;
     let mut kinds = vec![PestKind::Mouse; bb.summon_mice.max(0) as usize];
     if phase >= 2 {
         kinds.extend(vec![PestKind::Moth; bb.summon_moths.max(0) as usize]);
     }
     for (i, kind) in kinds.into_iter().enumerate() {
-        s.spawns.push(Spawn { at: at + i as u32 * waves::GAP, kind, side, speed: waves::FULL });
+        s.spawns.push(Spawn::edge(at + i as u32 * waves::GAP, kind, side, waves::FULL));
     }
     s.spawns.sort_by_key(|sp| sp.at);
 }
@@ -232,7 +262,7 @@ pub fn beam_act(s: &mut State, j: usize, ev: &mut Vec<Event>) {
     let n = bal.pest(PestKind::FireBeam);
     let (px, py) = (s.pests[j].x, s.pests[j].y);
     let (ox, oy) = (s.pests[j].wx, s.pests[j].wy);
-    let screened = ground::screen_between(&s.lands, ox, oy, CENTER_X, CENTER_Y);
+    let screened = ground::screen_between(s.room, &s.lands, ox, oy, s.room.cx(), s.room.cy());
     let reflected = covering(s, ox, oy).is_some();
     let first = if s.wave == 0 { bal.boss.first_wave_speed } else { bal.boss.beam_speed };
     let speed = (n.speed * first / 100 * 100 / pace(s) / (1 + s.mods.beam_slow)).max(1);
@@ -247,9 +277,9 @@ pub fn beam_act(s: &mut State, j: usize, ev: &mut Vec<Event>) {
     }
     p.cooldown = p.cooldown.saturating_sub(1);
     let reach = n.range + WORK_RADIUS;
-    let d = dist(px, py, CENTER_X, CENTER_Y);
+    let d = dist(px, py, s.room.cx(), s.room.cy());
     if d > reach + ARRIVED {
-        let (dx, dy) = toward(px, py, CENTER_X, CENTER_Y, speed.min(d - reach));
+        let (dx, dy) = toward(px, py, s.room.cx(), s.room.cy(), speed.min(d - reach));
         (p.x, p.y) = (px + dx, py + dy);
         return;
     }
@@ -285,7 +315,7 @@ pub fn burn(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
     }
     let salted = s.lands.iter().any(|l| {
         let (x, y) = l.center();
-        l.kind == LandKind::Salt && dist(x, y, CENTER_X, CENTER_Y) <= WORK_RADIUS + bb.salt_reach
+        l.kind == LandKind::Salt && dist(x, y, s.room.cx(), s.room.cy()) <= WORK_RADIUS + bb.salt_reach
     });
     if salted {
         s.work.fire = 0;
@@ -294,12 +324,12 @@ pub fn burn(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
         ev.push(Event::WorkExtinguished);
         return;
     }
-    let (ax, ay) = clamp_room(input.aim_x, input.aim_y);
+    let (ax, ay) = clamp_room(s.room, input.aim_x, input.aim_y);
     let at_work = s
         .squad
         .get(s.control as usize)
-        .is_some_and(|f| !f.fallen && dist(f.x, f.y, CENTER_X, CENTER_Y) <= WORK_RADIUS + FIGHTER_RADIUS + bb.quench_reach);
-    let aimed = dist(ax, ay, CENTER_X, CENTER_Y) <= WORK_RADIUS + bb.quench_aim;
+        .is_some_and(|f| !f.fallen && dist(f.x, f.y, s.room.cx(), s.room.cy()) <= WORK_RADIUS + FIGHTER_RADIUS + bb.quench_reach);
+    let aimed = dist(ax, ay, s.room.cx(), s.room.cy()) <= WORK_RADIUS + bb.quench_aim;
     if at_work && aimed {
         s.work.quench += 1;
         if i32::from(s.work.quench) >= bb.quench_steps {
@@ -315,6 +345,6 @@ pub fn burn(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
         s.work.quench = s.work.quench.saturating_sub(1);
     }
     if s.tick.is_multiple_of(bb.burn_every.max(1) as u32) {
-        hurt_work(s, bb.burn_hit * i32::from(s.work.fire), Who::Work, CENTER_X, CENTER_Y, ev);
+        hurt_work(s, bb.burn_hit * i32::from(s.work.fire), Who::Work, s.room.cx(), s.room.cy(), ev);
     }
 }

@@ -11,7 +11,7 @@ use gotiga_server::config::Config;
 use gotiga_server::db::Repository;
 use gotiga_server::defence::*;
 use gotiga_server::models::{GiveBattleCardsRequest, SaveBattleCardRequest};
-use gotiga_server::services::AppService;
+use gotiga_server::services::{AppService, ProtocolBatchRequest, ProtocolRecordsQuery};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -26,6 +26,7 @@ fn config() -> Config {
         rust_log: String::new(),
         admin_login: "admin".into(),
         admin_password: "test-password-123".into(),
+        dev_open_admin: false,
         cors_allowed_origins: vec![],
         telegram_bot_token: None,
         telegram_login_bot_token: None,
@@ -242,14 +243,14 @@ async fn a_run_is_played_through_and_pays_under_its_cap(pool: PgPool) {
         let (log, browser) = play_wave_locally(&s);
         let expected = browser.work_hp;
         run = service
-            .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log: log.clone(), browser })
+            .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log: log.clone(), browser, page: None })
             .await
             .expect("волна переиграна");
         assert!(!run.mismatch, "сервер насчитал другое");
         assert_eq!(state_of(&run).work.hp, expected);
         // Повтор той же волны (ответ потерялся): партия возвращается как есть.
         let again = service
-            .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log: log.clone(), browser: Default::default() })
+            .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log: log.clone(), browser: Default::default(), page: None })
             .await
             .expect("повтор записанной волны");
         assert_eq!(state_of(&again).wave, state_of(&run).wave);
@@ -258,7 +259,7 @@ async fn a_run_is_played_through_and_pays_under_its_cap(pool: PgPool) {
         // следующей волне.
         if run.status == STATUS_ACTIVE {
             assert!(service
-                .defence_wave(user, run.id, WaveRequest { wave: None, log, browser: Default::default() })
+                .defence_wave(user, run.id, WaveRequest { wave: None, log, browser: Default::default(), page: None })
                 .await
                 .is_err());
         }
@@ -291,7 +292,7 @@ async fn a_squad_of_one_or_two_cards_plays_a_wave_and_a_wrong_size_is_refused(po
         assert_eq!(state_of(&run).squad.len(), usize::from(size));
         assert_eq!(run.squad_slugs.len(), usize::from(size));
         let (log, browser) = play_wave_locally(&state_of(&run));
-        service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser }).await.unwrap();
+        service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser, page: None }).await.unwrap();
     }
     for bad_size in [0u8, 4] {
         let user = seed_user(&pool, false).await;
@@ -314,7 +315,7 @@ async fn a_replay_that_does_not_finish_is_refused(pool: PgPool) {
     let (mut log, browser) = play_wave_locally(&state_of(&run));
     log.steps /= 3;
     log.changes.retain(|c| c.at <= log.steps);
-    let err = service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser }).await.unwrap_err();
+    let err = service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser, page: None }).await.unwrap_err();
     assert!(err.to_string().contains("defence:unfinished"), "{err}");
 }
 
@@ -329,7 +330,7 @@ async fn a_wrong_browser_result_is_logged_and_the_server_wins(pool: PgPool) {
     let (log, mut browser) = play_wave_locally(&state_of(&run));
     let truth = browser.work_hp;
     browser.work_hp = 999;
-    let done = service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser }).await.unwrap();
+    let done = service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser, page: None }).await.unwrap();
     assert!(done.mismatch);
     assert_eq!(state_of(&done).work.hp, truth);
     let flagged: bool = sqlx::query_scalar("SELECT mismatch FROM defence_wave_logs WHERE run_id = $1")
@@ -391,12 +392,10 @@ async fn somebody_elses_card_cannot_join_the_squad(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn admin_sees_suggested_numbers_and_trees(pool: PgPool) {
+async fn admin_sees_suggested_numbers(pool: PgPool) {
     let (service, _) = prepare(&pool).await;
     let works = service.admin_defence_works().await.unwrap();
     assert!(works.iter().any(|w| w.saved && w.material == "cloth"));
-    let trees = service.admin_defence_trees().await.unwrap();
-    assert_eq!(trees.len(), 3);
     let probe = service
         .admin_defence_probe(DefenceProbeRequest { seeds: 2, ..Default::default() })
         .await
@@ -442,7 +441,7 @@ async fn saved_balance_goes_into_new_runs_and_old_runs_keep_theirs(pool: PgPool)
     assert_eq!(state_of(&fresh).balance.boss.beam_life, 222);
     // Волна идёт по числам партии и переигрывается без расхождения.
     let (log, browser) = play_wave_locally(&state_of(&first));
-    let done = service.defence_wave(user, first.id, WaveRequest { wave: None, log, browser }).await.unwrap();
+    let done = service.defence_wave(user, first.id, WaveRequest { wave: None, log, browser, page: None }).await.unwrap();
     assert!(!done.mismatch);
 }
 
@@ -549,7 +548,7 @@ async fn probe_can_use_a_draft_without_saving_it(pool: PgPool) {
         .unwrap();
     assert_eq!(weak.won, 0, "с такими вредителями бот не выигрывает");
     // Черновик нигде не сохранён.
-    assert_eq!(service.admin_defence_balance().await.unwrap().balance.pests.mouse_hp, 16);
+    assert_eq!(service.admin_defence_balance().await.unwrap().balance.pests.mouse_hp, 9);
     assert!(service.admin_defence_balance().await.unwrap().history.is_empty());
     let bad = service
         .admin_defence_probe(DefenceProbeRequest { seeds: 1, balance: Some(serde_json::json!(5)), ..Default::default() })
@@ -653,7 +652,7 @@ async fn endless_waves_and_conditions_are_gated_scored_and_leave_no_print(pool: 
         }
         let (log, browser) = play_wave_locally(&s);
         run = service
-            .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log, browser })
+            .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log, browser, page: None })
             .await
             .expect("волна переиграна");
         assert!(!run.mismatch);
@@ -682,10 +681,10 @@ async fn endless_waves_and_conditions_are_gated_scored_and_leave_no_print(pool: 
 }
 
 #[sqlx::test]
-async fn version_three_cards_get_options_after_a_wave_and_the_server_applies_the_pick(pool: PgPool) {
+async fn cards_get_options_after_a_wave_and_the_server_applies_the_pick(pool: PgPool) {
     let (service, work) = prepare(&pool).await;
     service
-        .save_defence_settings(DefenceSettings { enabled: true, daily_dust_cap: 30, tree_v3: true, ..Default::default() })
+        .save_defence_settings(DefenceSettings { enabled: true, daily_dust_cap: 30, ..Default::default() })
         .await
         .unwrap();
     let user = seed_user(&pool, false).await;
@@ -698,12 +697,11 @@ async fn version_three_cards_get_options_after_a_wave_and_the_server_applies_the
         .await
         .expect("партия начата");
     let s = state_of(&run);
-    assert!(s.squad.iter().all(|f| f.card.is_v3()), "карты с улучшениями версии 3");
     assert!(s.squad.iter().all(|f| f.menu.is_empty()), "до первой волны предложения нет");
 
     let (log, browser) = play_wave_locally(&s);
     let run = service
-        .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log, browser })
+        .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log, browser, page: None })
         .await
         .expect("волна переиграна");
     assert_eq!(run.status, STATUS_ACTIVE, "первая волна выиграна");
@@ -720,6 +718,17 @@ async fn version_three_cards_get_options_after_a_wave_and_the_server_applies_the
     let s = state_of(&run);
     assert_eq!(s.squad[0].ups, vec![want]);
     assert!(s.squad[0].menu.is_empty() && s.squad[0].points == 0);
+    // Предложенное улучшение можно убрать до конца партии: сервер применяет ту же команду.
+    let run = service
+        .defence_command(user, run.id, DefenceCommandRequest {
+            command: Some(defence_core::Command::RemoveUpgrade { slot: 1, index: 0 }),
+            replace: None,
+        })
+        .await
+        .expect("улучшение убрано из предложений");
+    let s = state_of(&run);
+    assert_eq!(s.squad[1].banned.len(), 1);
+    assert_eq!(s.squad[1].menu.len(), 3, "место занял другой вариант");
     // Чужое улучшение (не из предложения) через сервер не пройдёт: номера нет.
     assert!(service
         .defence_command(user, run.id, DefenceCommandRequest {
@@ -728,4 +737,306 @@ async fn version_three_cards_get_options_after_a_wave_and_the_server_applies_the
         })
         .await
         .is_err());
+}
+
+#[sqlx::test]
+async fn stars_of_a_finished_run_become_the_record_for_the_work(pool: PgPool) {
+    let (service, work) = prepare(&pool).await;
+    let user = seed_user(&pool, false).await;
+    service
+        .admin_give_battle_cards(&GiveBattleCardsRequest { user_id: user, card_ids: vec![], all: true, level: 1 })
+        .await
+        .unwrap();
+    let mut run = service
+        .start_defence_run(
+            user,
+            StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: false, squad_size: None, endless: false, condition: None },
+        )
+        .await
+        .expect("партия");
+    let mut played = 0;
+    while run.status == STATUS_ACTIVE && played < 40 {
+        let mut s = state_of(&run);
+        if !s.offer.is_empty() {
+            run = service
+                .defence_command(user, run.id, DefenceCommandRequest {
+                    command: Some(defence_core::Command::Reward { index: 0 }),
+                    replace: None,
+                })
+                .await
+                .expect("награда");
+            s = state_of(&run);
+        }
+        let (log, browser) = play_wave_locally(&s);
+        run = service
+            .defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log, browser, page: None })
+            .await
+            .expect("волна переиграна");
+        assert!(!run.mismatch);
+        played += 1;
+    }
+    assert_ne!(run.status, STATUS_ACTIVE, "партия кончилась");
+    let end = state_of(&run);
+    let total: i32 = end.ratings.iter().map(|r| i32::from(*r)).sum();
+    let home = service.defence_home(Some(user)).await.unwrap();
+    let best = home.works[0].best_stars;
+    assert_eq!(best, if total > 0 { Some(total) } else { None }, "рекорд по звёздам расходится с оценками волн");
+    assert!(end.ratings.iter().all(|r| *r <= 3));
+}
+
+#[sqlx::test]
+async fn a_card_build_goes_into_new_runs_and_the_wave_replays_without_mismatch(pool: PgPool) {
+    let (service, work) = prepare(&pool).await;
+    let user = seed_user(&pool, false).await;
+    let before = service
+        .start_defence_run(user, StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: false, squad_size: None, endless: false, condition: None })
+        .await
+        .unwrap();
+    assert!(state_of(&before).squad.iter().all(|f| f.card.shot.is_empty()), "без сборки числа общие");
+
+    let mut build = ShotBuildDef { id: "u:fast".into(), name: "Быстрая".into(), ..Default::default() };
+    build.numbers.insert("shotSpeed".into(), 777);
+    build.numbers.insert("cooldownShot".into(), 20);
+    let mut settings = service.get_defence_settings().await.unwrap();
+    settings.shot_builds.push(build);
+    for slug in ["rubaka", "luchnik", "srednii"] {
+        settings.card_shot.insert(slug.into(), "u:fast".into());
+    }
+    service.save_defence_settings(settings).await.unwrap();
+
+    // Идущая партия прежняя, новая берёт сборку.
+    let again = service
+        .start_defence_run(user, StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: false, squad_size: None, endless: false, condition: None })
+        .await
+        .unwrap();
+    assert!(state_of(&again).squad.iter().all(|f| f.card.shot.is_empty()));
+    let other = seed_user(&pool, false).await;
+    let fresh = service
+        .start_defence_run(other, StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: false, squad_size: None, endless: false, condition: None })
+        .await
+        .unwrap();
+    let state = state_of(&fresh);
+    assert!(state.squad.iter().all(|f| f.card.shot.get("shotSpeed") == Some(&777)), "сборка у каждой карты");
+    // Игроку уходят только назначенные сборки и кому какая.
+    let home = service.defence_home(Some(other)).await.unwrap();
+    assert_eq!(home.shot_builds.len(), 1);
+    assert_eq!(home.card_shot.len(), 3);
+    // Волна со сборкой переигрывается без расхождения.
+    let (log, browser) = play_wave_locally(&state);
+    let done = service.defence_wave(other, fresh.id, WaveRequest { wave: None, log, browser, page: None }).await.unwrap();
+    assert!(!done.mismatch);
+}
+
+// ── Протокол боя ────────────────────────────────────────────────────────
+
+/// Партия, сыгранная через службу при включённом протоколе: записи есть, проверка
+/// чистая, выгрузка читается, страница и сервер сходятся по отпечаткам.
+#[sqlx::test]
+async fn the_protocol_of_a_run_is_stored_audited_and_exported(pool: PgPool) {
+    let (service, work) = prepare(&pool).await;
+    service
+        .save_defence_settings(DefenceSettings { enabled: true, daily_dust_cap: 30, protocol: true, ..Default::default() })
+        .await
+        .unwrap();
+    let user = seed_user(&pool, false).await;
+    let mut run = service
+        .start_defence_run(user, StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: false, squad_size: None, endless: false, condition: None })
+        .await
+        .unwrap();
+    assert!(state_of(&run).trace, "флаг протокола вошёл в партию");
+    let mut waves = 0;
+    while run.status == STATUS_ACTIVE {
+        let mut s = state_of(&run);
+        if !s.offer.is_empty() {
+            run = service
+                .defence_command(user, run.id, DefenceCommandRequest { command: Some(defence_core::Command::Reward { index: 0 }), replace: None })
+                .await
+                .unwrap();
+            s = state_of(&run);
+        }
+        // Страница играет волну и присылает отпечатки по секундам.
+        let (log, browser, hashes) = play_wave_with_hashes(&s);
+        let page = defence_core::protocol::PageStats { frames: 600, avg_ms: 8.0, p95_ms: 12.0, hashes, ..Default::default() };
+        run = service.defence_wave(user, run.id, WaveRequest { wave: Some(s.wave), log, browser, page: Some(page) }).await.unwrap();
+        assert!(!run.mismatch);
+        waves += 1;
+        assert!(waves <= 10);
+    }
+    // Конец партии проверяет её сам, отдельной задачей: ждём её недолго.
+    let mut runs = service.admin_defence_protocol_runs().await.unwrap();
+    for _ in 0..50 {
+        if runs.first().is_some_and(|r| r.errors.is_some()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        runs = service.admin_defence_protocol_runs().await.unwrap();
+    }
+    assert_eq!(runs.len(), 1);
+    assert!(runs[0].records > 500, "записей {}", runs[0].records);
+    assert_eq!(runs[0].errors, Some(0), "{:?}", service.defence_protocol_report(run.id).await.unwrap().report.findings);
+
+    let report = service.defence_protocol_report(run.id).await.unwrap();
+    assert_eq!(report.unreadable, 0);
+    assert!(report.report.count("calc") > 100, "проверка не пустая");
+    assert!(report.report.count("page") >= waves as u32 - 1, "данные страницы дошли до проверки");
+    assert!(!report.report.has_errors(), "{:?}", report.report.findings);
+    // Разбор для человека собран из той же записи и сходится с ней.
+    assert_eq!(report.analysis.verdict.errors, report.report.errors());
+    assert_eq!(report.analysis.verdict.records as usize, report.records);
+    assert!(!report.analysis.waves.is_empty() && !report.analysis.timeline.is_empty());
+
+    // Постраничное чтение с отбором по виду.
+    let calcs = service
+        .admin_defence_protocol_records(run.id, ProtocolRecordsQuery { kind: Some("calc".into()), limit: Some(10), ..Default::default() })
+        .await
+        .unwrap();
+    assert_eq!(calcs.items.len(), 10);
+    assert!(calcs.next.is_some());
+    assert!(calcs.items.iter().all(|r| r["kind"] == "calc" && r["id"].is_i64()));
+    // Выгрузка читается обратно и даёт ту же проверку.
+    let ndjson = service.admin_defence_protocol_export(run.id).await.unwrap();
+    let recs: Vec<defence_core::protocol::Rec> = ndjson.lines().map(|l| serde_json::from_str(l).expect("строка читается")).collect();
+    assert_eq!(recs.len() as i64, runs[0].records);
+    assert_eq!(defence_core::audit::audit(&recs).findings, report.report.findings);
+    // Протокол удаляется вместе с партией.
+    sqlx::query("DELETE FROM defence_runs WHERE id = $1").bind(run.id).execute(&pool).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM defence_protocol").fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 0);
+}
+
+/// Как `play_wave_locally`, плюс отпечатки состояния по секундам (их считает модуль страницы).
+fn play_wave_with_hashes(state: &State) -> (WaveLog, BrowserResult, Vec<String>) {
+    let (mut s, _) = defence_core::begin_wave(state.clone());
+    let mut rec = Recorder::default();
+    let (mut won, mut hashes) = (false, Vec::new());
+    while s.phase == Phase::Fighting {
+        let input = defence_core::bot::input(&s);
+        rec.note(s.tick + 1, &input);
+        let (next, ev) = defence_core::step(s, &input);
+        won |= ev.iter().any(|e| matches!(e, defence_core::Event::WaveCleared { .. }));
+        s = next;
+        if s.phase == Phase::Fighting && s.tick.is_multiple_of(defence_core::protocol::SNAPSHOT_EVERY) {
+            hashes.push(defence_core::protocol::digest(&s).to_string());
+        }
+    }
+    (rec.log, BrowserResult { work_hp: s.work.hp, tick: s.tick, won }, hashes)
+}
+
+/// Без флага ничего не пишется, а страница не может включить протокол сама.
+#[sqlx::test]
+async fn a_run_without_the_flag_leaves_no_protocol(pool: PgPool) {
+    let (service, work) = prepare(&pool).await;
+    let user = seed_user(&pool, false).await;
+    let run = service
+        .start_defence_run(user, StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: false, squad_size: None, endless: false, condition: None })
+        .await
+        .unwrap();
+    assert!(!state_of(&run).trace);
+    let (log, browser, hashes) = play_wave_with_hashes(&state_of(&run));
+    let page = defence_core::protocol::PageStats { frames: 10, hashes, ..Default::default() };
+    service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser, page: Some(page) }).await.unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM defence_protocol").fetch_one(&pool).await.unwrap();
+    assert_eq!(rows, 0);
+    assert!(service.defence_protocol_report(run.id).await.is_err());
+}
+
+/// Страница, чей отпечаток разошёлся, получает находку с шагом расхождения.
+#[sqlx::test]
+async fn a_diverged_page_is_reported_with_the_step(pool: PgPool) {
+    let (service, work) = prepare(&pool).await;
+    service
+        .save_defence_settings(DefenceSettings { enabled: true, daily_dust_cap: 30, protocol: true, ..Default::default() })
+        .await
+        .unwrap();
+    let user = seed_user(&pool, false).await;
+    let run = service
+        .start_defence_run(user, StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: false, squad_size: None, endless: false, condition: None })
+        .await
+        .unwrap();
+    let (log, browser, mut hashes) = play_wave_with_hashes(&state_of(&run));
+    assert!(hashes.len() > 3);
+    hashes[2] = "12345".into();
+    let page = defence_core::protocol::PageStats { frames: 100, hashes, ..Default::default() };
+    service.defence_wave(user, run.id, WaveRequest { wave: None, log, browser, page: Some(page) }).await.unwrap();
+    let report = service.defence_protocol_report(run.id).await.unwrap();
+    let f = report.report.findings.iter().find(|f| f.code == "page.diverged").expect("находка о расхождении");
+    assert!(f.msg.contains(&format!("{}", 3 * defence_core::protocol::SNAPSHOT_EVERY)), "{}", f.msg);
+}
+
+/// Пакетный прогон и проверка по одному работают через службу и ничего не находят.
+#[sqlx::test]
+async fn the_batch_and_the_one_by_one_check_run_through_the_service(pool: PgPool) {
+    let (service, _) = prepare(&pool).await;
+    let sum = service.admin_defence_protocol_batch(ProtocolBatchRequest { games: 8, from: 0 }).await.unwrap();
+    assert_eq!(sum.games, 8);
+    assert_eq!(sum.errors(), 0, "{:?}", sum.findings);
+    // Больше предела за раз не играет.
+    let capped = service.admin_defence_protocol_batch(ProtocolBatchRequest { games: 100_000, from: 0 }).await.unwrap();
+    assert_eq!(u64::from(capped.games), gotiga_server::services::BATCH_MAX_FOR_TESTS);
+    let each = service.admin_defence_protocol_one_by_one().await.unwrap();
+    assert_eq!(each.failed, 0, "{each:?}");
+    assert!(each.upgrades.len() >= 90 && each.items.len() == 24 && each.rewards.len() == 12 && each.boosts.len() == 8);
+}
+
+#[sqlx::test]
+async fn hard_is_gated_starts_low_keeps_its_own_record_and_pays_more_experience(pool: PgPool) {
+    let (service, work) = prepare(&pool).await;
+    let user = seed_user(&pool, false).await;
+    service
+        .admin_give_battle_cards(&GiveBattleCardsRequest { user_id: user, card_ids: vec![], all: true, level: 1 })
+        .await
+        .unwrap();
+    let own = service.defence_home(Some(user)).await.unwrap().own_cards;
+    let hard = || StartDefenceRequest { figurine_id: work, card_ids: own.clone(), hard: true, squad_size: None, endless: false, condition: None };
+    // Хард закрыт, пока работа не защищена на спокойном.
+    assert!(service.start_defence_run(user, hard()).await.is_err());
+    sqlx::query("INSERT INTO defence_wins (user_id, figurine_id, hard, run_id) VALUES ($1, $2, false, $3)")
+        .bind(user)
+        .bind(work)
+        .bind(Uuid::new_v4())
+        .execute(&pool)
+        .await
+        .expect("победа записана");
+
+    let run = service.start_defence_run(user, hard()).await.expect("хард открыт");
+    assert!(run.hard);
+    let first = state_of(&run);
+    assert!(first.hard && first.room.low, "работа должна стоять внизу");
+    assert_eq!(first.waves as i32, first.balance.hard.waves);
+
+    // Первая волна: опыт ×`xpPercent`, рекорд харда отдельно от спокойного.
+    let (log, browser) = play_wave_locally(&first);
+    let won = browser.won;
+    let run = service
+        .defence_wave(user, run.id, WaveRequest { wave: Some(first.wave), log, browser, page: None })
+        .await
+        .expect("волна переиграна");
+    assert!(!run.mismatch, "сервер насчитал другое");
+    let home = service.defence_home(Some(user)).await.unwrap();
+    if won {
+        let want = defence_core::level::wave_xp(0) * first.balance.hard.xp_percent as u32 / 100;
+        assert!(home.levels.iter().all(|l| l.xp == want), "опыт за волну харда: ждали {want}, есть {:?}", home.levels.iter().map(|l| l.xp).collect::<Vec<_>>());
+    }
+    let run = if run.status == STATUS_ACTIVE { service.abandon_defence_run(user, run.id).await.unwrap() } else { run };
+    let cleared = i32::from(state_of(&run).wave);
+    let home = service.defence_home(Some(user)).await.unwrap();
+    assert_eq!(home.works[0].best_stars, None, "звёзды харда не пишутся в рекорд спокойного режима");
+    assert_eq!(home.works[0].best_hard_waves, (cleared > 0).then_some(cleared));
+    assert!(home.works[0].best_hard_stars.is_none() || cleared > 0);
+}
+
+#[sqlx::test]
+async fn the_hard_open_setting_lets_a_player_start_hard_without_a_win_but_not_a_guest(pool: PgPool) {
+    let (service, work) = prepare(&pool).await;
+    let hard = || StartDefenceRequest { figurine_id: work, card_ids: vec![], hard: true, squad_size: None, endless: false, condition: None };
+    let user = seed_user(&pool, false).await;
+    assert!(service.start_defence_run(user, hard()).await.is_err(), "по умолчанию хард закрыт");
+    service
+        .save_defence_settings(DefenceSettings { enabled: true, daily_dust_cap: 30, hard_open: true, ..Default::default() })
+        .await
+        .unwrap();
+    assert!(service.defence_home(Some(user)).await.unwrap().hard_open);
+    let run = service.start_defence_run(user, hard()).await.expect("хард открыт настройкой");
+    assert!(run.hard);
+    assert!(service.start_defence_run(seed_user(&pool, true).await, hard()).await.is_err(), "гостю хард закрыт");
 }

@@ -1,12 +1,12 @@
-//! Разброс между тем, как бот тратит очки дерева, и экономика пыли по волнам
+//! Разброс между тем, как бот выбирает улучшения, и экономика пыли по волнам
 //! (план роста, этап 0). Печатает таблицу: `cargo test --release --test
-//! profiles -- --nocapture`. Новые ступени дерева проверяются этой таблицей:
+//! profiles -- --nocapture`. Новые улучшения проверяются этой таблицей:
 //! ни один профиль не должен заметно обгонять остальные.
 
 mod common;
 
 use defence_core::bot::{self, Profile, PROFILES};
-use defence_core::tree::LEVEL_MAX;
+use defence_core::level::LEVEL_MAX;
 
 const SEEDS: u64 = 60;
 

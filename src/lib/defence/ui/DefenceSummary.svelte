@@ -2,10 +2,10 @@
   /** Итог партии на экране конца: что сделала каждая карта, кого побили и откуда
    *  пришёл урон. Числа считает движок на сервере из событий (`stats.rs`);
    *  здесь только показ. Старая партия без итога ничего не показывает. */
-  import { t, lang, type TranslationKey } from '$lib/i18n';
+  import { t, lang } from '$lib/i18n';
   import type { BattleCard } from '$lib/types/api';
   import type { Action, DefenceState } from '$lib/defence/engine';
-  import { ACTION_KEY, PEST_KEY, cardTitle } from './view';
+  import { ACTION_KEY, PEST_KEY, cardTitle, weaponKey } from './view';
 
   let { game, squadCards }: { game: DefenceState; squadCards: BattleCard[] } = $props();
 
@@ -13,27 +13,12 @@
   const ACTIONS: Action[] = ['shot', 'area', 'throw', 'shield', 'heal', 'slow', 'dash'];
 
   const st = $derived(game.stats);
-  const fxKey = (n: string) => `defenceFx${n[0].toUpperCase()}${n.slice(1)}` as TranslationKey;
 
   /** Способность, которой карта пользовалась чаще всего. */
   function favourite(used: number[] | undefined): Action | null {
     if (!used) return null;
     const max = Math.max(...used);
     return max > 0 ? ACTIONS[used.indexOf(max)] : null;
-  }
-
-  /** Взятый финал карты версии 2 — название, пока финалов нет — пусто. */
-  function finishes(slot: number): string[] {
-    const f = game.squad[slot];
-    const fin = f?.card.finishes;
-    if (!f || !fin) return [];
-    return [0, 1, 2]
-      .map((b) => {
-        const pick = f.finish?.[b] ?? 0;
-        const up = pick ? fin[b][pick - 1] : null;
-        return up && up.kind === 'fx' ? $t(fxKey(up.slot)) : null;
-      })
-      .filter((x): x is string => !!x);
   }
 
   const killedTotal = $derived((st?.killed ?? []).reduce((n, [, c]) => n + c, 0));
@@ -45,12 +30,11 @@
     <ul class="cards">
       {#each game.squad as f, i (i)}
         {@const fav = favourite(st.used[i])}
-        {@const fin = finishes(i)}
         <li>
           <strong>{cardTitle(squadCards[i], $lang)}</strong>
           <span>{$t('defenceSummaryDamage')}: {st.blows[i] + st.abilities[i]} ({$t('defenceSummaryBlows')} {st.blows[i]}, {$t('defenceSummaryAbilities')} {st.abilities[i]})</span>
           <span>{$t('defenceSummaryKills')}: {st.kills[i]} · {$t('defenceSummaryTaken')}: {st.taken[i]}</span>
-          <span>{$t('defenceSummarySteps')}: {f.taken[0] + f.taken[1] + f.taken[2]}{#if fin.length}{' · '}{fin.join(', ')}{/if}</span>
+          <span>{$t('defenceSummarySteps')}: {f.ups?.length ?? 0}</span>
           {#if fav}<span>{$t('defenceSummaryFavourite').replace('{action}', $t(ACTION_KEY[fav]))}</span>{/if}
         </li>
       {/each}
@@ -58,6 +42,12 @@
     <p class="line">
       {$t('defenceSummaryKilled')}: {killedTotal}{#if st.killed.length}{' — '}{st.killed.map(([k, c]) => `${$t(PEST_KEY[k])} ${c}`).join(', ')}{/if}
     </p>
+    {#if game.weaponTally?.length}
+      <p class="line">
+        <strong>{$t('defenceSummaryWeapons')}:</strong>
+        {game.weaponTally.map((w) => $t('defenceSummaryWeaponLine').replace('{name}', $t(weaponKey(w.kind))).replace('{d}', String(w.damage)).replace('{k}', String(w.kills)).replace('{f}', String(w.fired)).replace('{t}', String(w.taken))).join(' · ')}
+      </p>
+    {/if}
     <p class="line">
       {$t('defenceSummaryWorkLost')}: {st.workLost} · {$t('defenceSummaryHealed')}: {st.healed}{#if st.land}{' · '}{$t('defenceSummaryLand')}: {st.land}{/if}{#if st.reflections}{' · '}{$t('defenceSummaryReflections')}: {st.reflections}{/if}
     </p>

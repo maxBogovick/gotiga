@@ -4,7 +4,7 @@
   import { t } from '$lib/i18n';
   import type { BattleCard } from '$lib/types/api';
 
-  export type Basic = { enabled: boolean; dailyDustCap: number; guestWaves: number; guestCards: string[]; treeV2: boolean; treeV3: boolean };
+  export type Basic = { enabled: boolean; dailyDustCap: number; guestWaves: number; cameraZoom: number; shakePercent: number; guestCards: string[]; protocol: boolean; hardOpen: boolean };
 
   let {
     draft = $bindable(),
@@ -35,13 +35,13 @@
   </label>
 
   <label class="check">
-    <input type="checkbox" bind:checked={draft.treeV2} />
-    <span><strong>{$t('adminDefenceTreeV2')}</strong> — {$t('adminDefenceTreeV2Text')}</span>
+    <input type="checkbox" bind:checked={draft.protocol} />
+    <span><strong>{$t('adminDefenceProtocolOnLabel')}</strong> — {$t('adminDefenceProtocolOnText')}</span>
   </label>
 
   <label class="check">
-    <input type="checkbox" bind:checked={draft.treeV3} />
-    <span><strong>{$t('adminDefenceTreeV3')}</strong> — {$t('adminDefenceTreeV3Text')}</span>
+    <input type="checkbox" bind:checked={draft.hardOpen} />
+    <span><strong>{$t('adminDefenceHardOpenLabel')}</strong> — {$t('adminDefenceHardOpenText')}</span>
   </label>
 
   <label class="num">
@@ -52,6 +52,18 @@
   <label class="num">
     <span>{$t('adminDefenceGuestWaves')}</span>
     <span class="in"><input type="number" min="1" max="5" bind:value={draft.guestWaves} /> <em>{$t('adminDefenceGuestWavesOf')}</em></span>
+  </label>
+
+  <label class="num">
+    <span>{$t('adminDefenceCameraZoom')}</span>
+    <span class="in"><input type="range" min="40" max="200" step="5" bind:value={draft.cameraZoom} /> <input type="number" min="40" max="200" step="5" bind:value={draft.cameraZoom} /> <em>%</em></span>
+    <small>{$t('adminDefenceCameraZoomText')}</small>
+  </label>
+
+  <label class="num">
+    <span>{$t('adminDefenceShake')}</span>
+    <span class="in"><input type="range" min="0" max="100" step="5" bind:value={draft.shakePercent} /> <input type="number" min="0" max="100" step="5" bind:value={draft.shakePercent} /> <em>%</em></span>
+    <small>{$t('adminDefenceShakeText')}</small>
   </label>
 
   <fieldset>

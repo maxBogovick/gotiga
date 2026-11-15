@@ -138,18 +138,8 @@ pub struct Mods {
     pub cat_slow: i32,
     pub thorns: i32,
     pub pierce: u8,
-    /// Ступень «Против опасных работе»: на сколько процентов сильнее урон по
-    /// вредителям из `danger_mask` (считает `sync_team`, не покупка).
-    #[serde(skip_serializing_if = "is_zero")]
-    pub danger: i32,
-    /// Какие вредители опасны материалу работы: бит `PestKind::bit`.
-    #[serde(skip_serializing_if = "is_zero")]
-    pub danger_mask: u16,
 }
 
-fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
-    *v == T::default()
-}
 
 /// Пыль за побитого вредителя по умолчанию (в партии — `Balance::kill_dust`).
 pub fn kill_dust(kind: crate::PestKind) -> i32 {
@@ -179,10 +169,6 @@ pub struct Catalog {
     pub repair_step: i32,
     pub repair_amount: i32,
     pub replace: i32,
-    /// С какого уровня обороны открыта ступень ветки.
-    pub step_level: [u8; crate::tree::STEPS],
-    /// То же для дерева версии 2.
-    pub step_level_v2: [u8; crate::tree::STEPS],
     /// Цена «Вернуть очко» и на сколько растёт.
     pub retake: i32,
     pub retake_step: i32,
@@ -193,13 +179,27 @@ pub struct Catalog {
     pub remove_max: i32,
     /// Сколько процентов цены возвращает продажа предмета.
     pub sell_percent: i32,
-    /// Улучшения версии 3: темы, сочетание, наибольший ранг и уровень открытия.
+    /// Улучшения: темы, сочетание, наибольший ранг и уровень открытия.
     pub upgrades: Vec<crate::upgrades::Info>,
-    /// Сколько общих усилений за партию и сколько процентов даёт каждое.
-    pub boost_max: u8,
-    pub boost_percent: i32,
     /// Очко карты тратится на любое открытое улучшение, а не на одно из трёх.
     pub pick_any: bool,
+    /// Оружие в «Магазине»: цена и закрыто ли печатью.
+    pub weapons: Vec<WeaponOffer>,
+    /// Оружие включено в этой партии и сколько у карты слотов по умолчанию.
+    pub weapons_on: bool,
+    pub weapon_slots: i32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeaponOffer {
+    pub kind: crate::weapons::WeaponKind,
+    pub price: i32,
+    pub sealed: bool,
+    /// Ступень: 0 обычное, 1 редкое, 2 сильное.
+    pub tier: u8,
+    /// С какой волны (с нуля) оружие в продаже.
+    pub from: i32,
 }
 
 /// Цены и пороги по числам партии (`State::balance`).
@@ -211,8 +211,6 @@ pub fn catalog(b: &crate::balance::Balance) -> Catalog {
         repair_step: b.economy.repair_step,
         repair_amount: b.economy.repair_amount,
         replace: b.economy.replace_price,
-        step_level: b.step_levels(),
-        step_level_v2: b.step_levels_v2(),
         retake: b.effects.retake_price,
         retake_step: b.effects.retake_step,
         more: b.effects.more_price,
@@ -220,8 +218,13 @@ pub fn catalog(b: &crate::balance::Balance) -> Catalog {
         remove_max: b.effects.remove_max,
         sell_percent: b.effects.sell_percent,
         upgrades: crate::upgrades::info(b),
-        boost_max: b.rewards.boost_max.clamp(0, 255) as u8,
-        boost_percent: b.rewards.boost_percent,
         pick_any: b.upgrades.pick_any > 0,
+        weapons_on: b.weapons.on != 0,
+        weapon_slots: b.weapons.slots,
+        weapons: crate::weapons::KINDS
+            .iter()
+            .map(|&k| crate::weapons::offer(b, k))
+            .map(|o| WeaponOffer { kind: o.0, price: o.1, sealed: o.2, tier: crate::weapons::tier(o.0) as u8, from: o.3 })
+            .collect(),
     }
 }

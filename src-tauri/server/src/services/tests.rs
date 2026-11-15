@@ -26,6 +26,7 @@ fn test_config() -> Config {
         rust_log: String::new(),
         admin_login: "admin".into(),
         admin_password: "pw".into(),
+        dev_open_admin: false,
         cors_allowed_origins: vec![],
         telegram_bot_token: None,
         telegram_login_bot_token: None,

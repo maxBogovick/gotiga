@@ -30,6 +30,7 @@ async fn spawn_app(pool: PgPool) -> (String, String, PathBuf) {
         rust_log: "".to_string(),
         admin_login: "admin".to_string(),
         admin_password: "test-password-123".to_string(),
+        dev_open_admin: false,
         cors_allowed_origins: vec![format!("http://127.0.0.1:{}", port)],
         telegram_bot_token: None,
         telegram_login_bot_token: None,

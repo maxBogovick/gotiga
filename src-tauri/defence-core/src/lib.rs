@@ -30,30 +30,40 @@
 //! assert_eq!(state.tick, 30);
 //! ```
 
+pub mod analysis;
+pub mod audit;
 pub mod balance;
+pub mod batch;
 mod balance_calc;
 pub mod boss;
 pub mod bot;
 pub mod card;
 pub mod condition;
 pub mod ground;
+pub mod one_by_one;
+pub mod level;
+pub mod protocol;
 pub mod replay;
 pub mod rng;
 pub mod shop;
+pub mod shot_build;
 pub mod stats;
+pub mod trace;
 pub mod team;
-pub mod tree;
 pub mod upgrades;
 pub mod waves;
+pub mod weapons;
 
 use serde::{Deserialize, Serialize};
 
 use ground::{Land, LandKind};
+pub use ground::Room;
+use trace::{Calc, CalcKind, Src, Step};
 use shop::{Item, Mods};
-use tree::{Finishes, Fx, Tree, Upgrade};
 
 pub const STEPS_PER_SECOND: u32 = 30;
 /// Комната: 16 × 10 клеток.
+/// Это размер обычной комнаты; размер идущей партии — `State::room`.
 pub const ROOM_W: i32 = 16_000;
 pub const ROOM_H: i32 = 10_000;
 pub const CENTER_X: i32 = ROOM_W / 2;
@@ -78,6 +88,10 @@ pub const PRESS_SWITCH: u8 = 1;
 pub const PRESS_ACT1: u8 = 2;
 pub const PRESS_ACT2: u8 = 4;
 pub const PRESS_ACT3: u8 = 8;
+/// Особая способность: работает, когда шкала заряда полна.
+pub const PRESS_SPECIAL: u8 = 16;
+/// Выбор усиления на волну: первое, второе, третье из предложенных.
+pub const PRESS_BOOST: [u8; 3] = [32, 64, 128];
 
 /// Что игрок сделал за этот шаг. `held` — клавиши, которые зажаты; `pressed` —
 /// нажатые именно в этот шаг (Tab, 1–3). Мышь — точка в комнате. `auto` —
@@ -91,6 +105,8 @@ pub struct Input {
     pub aim_x: i32,
     pub aim_y: i32,
     pub auto: bool,
+    /// Клавиша `R`, только в этот шаг: 0 — нет, 1 — выбросить последнее оружие, 2 и дальше — слот (номер минус два).
+    pub drop: u8,
 }
 
 // ── Словарь ─────────────────────────────────────────────────────────────
@@ -106,7 +122,7 @@ pub enum Material {
     Resin,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PestKind {
     Mouse,
@@ -116,6 +132,12 @@ pub enum PestKind {
     /// Луч солнца: не убивается, гаснет, когда на линии до работы стоит карта.
     Sunbeam,
     Cat,
+    /// Вор: бежит к пыли на полу, уносит её; побитый роняет унесённое.
+    Thief,
+    /// Вожак мышей: крупный и крепкий, мыши рядом с ним бегут быстрее.
+    Alpha,
+    /// Матка моли: летит к работе и выпускает новых молей.
+    Queen,
     /// Солнечный босс первой волны (`boss.rs`): стоит у окна, пускает лучи.
     SunBoss,
     /// Луч босса: поджигает работу; карта на его линии отражает его в босса.
@@ -199,8 +221,8 @@ pub enum Reward {
 
 const REWARDS: [Reward; 7] =
     [Reward::Repair, Reward::Damage, Reward::Armor, Reward::Health, Reward::Quicker, Reward::Reach, Reward::Speed];
-/// Добавляются к наградам, когда в отряде есть карта с деревом версии 2.
-const REWARDS_V2: [Reward; 5] =
+/// Остальные награды: лечение отряда, подсказка, земля, броня и щит работы.
+const REWARDS_MORE: [Reward; 5] =
     [Reward::Mending, Reward::Insight, Reward::LandPick, Reward::WorkArmor, Reward::WorkShield];
 
 /// Что показано на выбор: награда или предмет «Магазина».
@@ -227,14 +249,9 @@ pub struct PestNumbers {
 }
 
 impl PestKind {
-    /// Бит вида вредителя в маске (`Mods::danger_mask`).
-    pub fn bit(self) -> u16 {
-        1 << (self as u16)
-    }
-
     /// Летит: не толкается с остальными, ширмы и ленту не замечает.
     pub fn flies(self) -> bool {
-        matches!(self, PestKind::Moth | PestKind::Sunbeam | PestKind::SunBoss | PestKind::FireBeam)
+        matches!(self, PestKind::Moth | PestKind::Queen | PestKind::Sunbeam | PestKind::SunBoss | PestKind::FireBeam)
     }
 
     /// Числа по умолчанию (в партии движок читает `State::balance`).
@@ -299,8 +316,7 @@ impl Default for WorkSpec {
     }
 }
 
-/// Карта отряда: показатели с полки, уровень обороны и дерево. Дерева нет —
-/// берётся черновик ([`tree::draft`]).
+/// Карта отряда: показатели с полки и уровень обороны.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Member {
@@ -308,46 +324,23 @@ pub struct Member {
     pub stats: card::CardStats,
     #[serde(default)]
     pub level: u8,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tree: Option<Tree>,
-    /// Два финала четвёртой ступени каждой ветки. Есть — дерево версии 2
-    /// (эффекты способностей, выбор финала, свои пороги ступеней); нет — как
-    /// раньше.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub finishes: Option<Finishes>,
-    /// Улучшения версии 3 (`upgrades.rs`): пул вместо дерева.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub pool: bool,
+    /// Сборка выстрела карты (`shot_build`): свои числа выстрела; пусто — общие.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shot: std::collections::BTreeMap<String, i32>,
+    /// Слотов оружия у этой карты; 0 — столько, сколько в числе `weapons.slots`.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub weapon_slots: u8,
 }
 
 impl From<card::CardStats> for Member {
     fn from(stats: card::CardStats) -> Self {
-        Member { stats, level: 1, tree: None, finishes: None, pool: false }
+        Member { stats, level: 1, shot: Default::default(), weapon_slots: 0 }
     }
 }
 
 impl Member {
-    /// Карта с деревом версии 2: черновик по способностям карты.
-    pub fn v2(stats: card::CardStats, level: u8) -> Self {
-        let (tree, finishes) = tree::draft2(&stats);
-        Member { stats, level, tree: Some(tree), finishes: Some(finishes), pool: false }
-    }
-
-    pub fn is_v2(&self) -> bool {
-        self.finishes.is_some()
-    }
-
-    /// Карта с улучшениями версии 3.
-    pub fn v3(stats: card::CardStats, level: u8) -> Self {
-        Member { stats, level, tree: None, finishes: None, pool: true }
-    }
-
-    pub fn is_v3(&self) -> bool {
-        self.pool
-    }
-
-    pub fn tree(&self) -> Tree {
-        self.tree.unwrap_or_else(|| tree::draft(&self.stats))
+    pub fn new(stats: card::CardStats, level: u8) -> Self {
+        Member { stats, level, shot: Default::default(), weapon_slots: 0 }
     }
 }
 
@@ -362,7 +355,7 @@ pub struct Setup {
     /// Волны автора; нет — волны по умолчанию ([`waves::built_in`]).
     #[serde(default)]
     pub waves: Option<Vec<Vec<waves::Group>>>,
-    /// Ступень «Тяжёлый».
+    /// Хард: волны по таймеру, место выхода случайное, работа внизу (`TASKS-DEFENCE-HARD.md`).
     #[serde(default)]
     pub hard: bool,
     /// Бесконечные волны: после 10-й волны идут дальше по формуле
@@ -380,10 +373,20 @@ pub struct Setup {
     pub unlocked_items: Vec<Item>,
     #[serde(default)]
     pub unlocked_lands: Vec<LandKind>,
+    /// Виды оружия, открытые печатью (закрытые по умолчанию).
+    #[serde(default)]
+    pub unlocked_weapons: Vec<weapons::WeaponKind>,
     /// Числа режима из админки. Нет — числа по умолчанию (те же, что были
     /// зашиты в движок).
     #[serde(default)]
     pub balance: balance::Balance,
+    /// Писать в поток событий разбор расчёта (протокол боя). Ход игры не меняет.
+    #[serde(default)]
+    pub trace: bool,
+    /// «Масштаб комнаты» в процентах: ниже 100 — комната больше (`Room::for_percent`);
+    /// 0 и 100 и выше — обычная.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub room_percent: u16,
 }
 
 // ── Партия ──────────────────────────────────────────────────────────────
@@ -441,53 +444,52 @@ pub struct Fighter {
     pub shield: i32,
     pub shield_left: u16,
     pub fallen: bool,
+    /// Текущая скорость ходьбы: растёт и гаснет за `ACCEL_STEPS` шагов.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub vx: i32,
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub vy: i32,
+    /// Скорость отбрасывания: гаснет за несколько шагов, путь равен силе отбрасывания.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub kx: i32,
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub ky: i32,
     /// Карта, из которой собраны числа: по ней они пересчитываются ([`refit`]).
     pub card: Member,
-    /// Сколько ступеней взято в каждой ветке дерева в этой партии.
-    pub taken: [u8; 3],
-    /// Очки дерева, ещё не потраченные.
+    /// Очки улучшений, ещё не потраченные.
     pub points: u8,
-    /// Сколько общих усилений взято за очки в этой партии.
-    #[serde(default)]
-    pub boosts: u8,
     /// Откат способностей в процентах от обычного.
     pub cut: [i32; 3],
     /// Сила способностей в процентах.
     pub power: [i32; 3],
     /// Прибавка к броне, пока карта стоит.
     pub guard: i32,
-    /// Какой финал взят в каждой ветке: 0 — никакой, 1 или 2 (дерево версии 2).
-    #[serde(default, skip_serializing_if = "is_zero3")]
-    pub finish: [u8; 3],
-    /// Эффекты способностей, которые дают взятые ступени (пересчитывается).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub fx: Vec<Fx>,
     /// Очко уже возвращено в этой паузе между волнами.
     #[serde(default, skip_serializing_if = "is_false")]
     pub retaken: bool,
     /// Что добавили бонусы за состав (`team.rs`); пересчитывает `sync_team`.
     #[serde(default, skip_serializing_if = "team::Team::is_zero")]
     pub team: team::Team,
-    /// Взятые улучшения версии 3 по порядку взятия; ранг — сколько раз встречается.
+    /// Взятые улучшения по порядку взятия; ранг — сколько раз встречается.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ups: Vec<upgrades::Up>,
     /// Улучшения на выбор сейчас (до выбора).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub menu: Vec<upgrades::Up>,
+    /// Убранные из предложений до конца партии (взять их по-прежнему можно).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub banned: Vec<upgrades::Up>,
+    /// Оружие в слотах (`weapons.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weapons: Vec<weapons::Held>,
 }
 
-fn is_zero3(v: &[u8; 3]) -> bool {
-    *v == [0; 3]
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 fn is_false(v: &bool) -> bool {
     !*v
-}
-
-impl Fighter {
-    pub fn has(&self, fx: Fx) -> bool {
-        self.fx.contains(&fx)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -497,6 +499,10 @@ pub enum Target {
     Fighter(u8),
     /// Лампа (номер земли).
     Land(u32),
+    /// Кучка пыли на полу (номер): цель вора.
+    Dust(u32),
+    /// Оружие на полу (номер): цель вора.
+    Weapon(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -511,9 +517,9 @@ pub struct Pest {
     pub cooldown: u16,
     pub target: Target,
     pub slow_left: u16,
-    /// Замедлен эффектом «Замедление»: пока замедлен, получает больше урона.
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub brittle: bool,
+    /// Ранг «Замедление глубже» у замедлившего: пока замедлен, идёт ещё медленнее.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub deep: u8,
     /// Куда идёт сейчас: цель или клетка обхода ширмы.
     #[serde(default)]
     pub wx: i32,
@@ -531,6 +537,57 @@ pub struct Pest {
     /// Скорость, проценты от обычной (из группы расписания).
     #[serde(default = "waves::full")]
     pub speed: u16,
+    /// Сколько шагов осталось до удара: вредитель замахивается и стоит.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub windup: u16,
+    /// Разновидность внутри вида: 0 обычный, 1 шустрый (мельче, быстрее, слабее), 2 крупный
+    /// (медленнее, крепче, даёт на пылинку больше). Бывает только у мыши и моли.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub variant: u8,
+    /// Сколько пыли унёс вор: выпадет, когда его побьют.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub loot: i32,
+    /// Скорость отбрасывания, как у карты.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub kx: i32,
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub ky: i32,
+}
+
+/// Пыль на полу: падает с побитого вредителя, её подбирает карта, подойдя близко.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DustPile {
+    pub id: u32,
+    pub x: i32,
+    pub y: i32,
+    pub amount: i32,
+    /// Шагов до того, как пыль пропадёт.
+    pub left: u16,
+}
+
+/// Усиление на волну: во время боя, набрав опыт, игрок берёт одно из трёх; оно
+/// действует до конца волны. «Лечение» и «Заряд» срабатывают сразу.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Boost {
+    Damage,
+    Armor,
+    Speed,
+    Reach,
+    Quicker,
+    Greed,
+    Mending,
+    Charge,
+}
+
+impl Boost {
+    pub const ALL: [Boost; 8] = [Boost::Damage, Boost::Armor, Boost::Speed, Boost::Reach, Boost::Quicker, Boost::Greed, Boost::Mending, Boost::Charge];
+
+    /// Действует до конца волны (иначе срабатывает сразу и не снимается).
+    fn lasts(self) -> bool {
+        !matches!(self, Boost::Mending | Boost::Charge)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -553,9 +610,47 @@ pub struct Shot {
     /// Кого задел последним: одного дважды не бьёт.
     #[serde(default)]
     pub last: u32,
+    /// Кого задел перед ним: на отрезке за шаг один вредитель не должен достаться дважды.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub last2: u32,
     /// Сколько шагов замедляет вредителей там, куда упал (эффект «Бросок»).
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub slow: u16,
+    /// Вредитель, на которого указывал курсор при выстреле: для него попадание
+    /// засчитывается на полтора раза шире. Направление от этого не меняется.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub assist: u32,
+    /// Сколько раз ещё отразится от стен комнаты (рикошет).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub bounces: u8,
+    /// Осколок: сам не раскалывается.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub frag: bool,
+    /// Бумеранг идёт назад к карте.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub back: bool,
+    /// Сколько шагов длится один пролёт; бумеранг тратит столько же на возвращение.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub span: u16,
+    /// Код оружия и уровня (`weapons::code`); 0 — выстрел не из оружия.
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub weapon: u8,
+}
+
+/// Что показать от нового свойства выстрела: цепь, рикошет, осколки, взрыв, возврат.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShotFxKind {
+    /// Урон перескочил с `(x, y)` на `(x2, y2)`.
+    Chain,
+    /// Выстрел отразился от стены в точке `(x, y)`.
+    Ricochet,
+    /// Из `(x, y)` разлетелись осколки.
+    Split,
+    /// Взрыв радиуса `x2` в точке `(x, y)`.
+    Blast,
+    /// Бумеранг повернул назад в точке `(x, y)`.
+    Return,
 }
 
 fn is_zero_i32(v: &i32) -> bool {
@@ -567,6 +662,10 @@ fn is_zero64(v: &u64) -> bool {
 }
 
 fn is_zero8(v: &u8) -> bool {
+    *v == 0
+}
+
+fn is_zero32(v: &u32) -> bool {
     *v == 0
 }
 
@@ -583,6 +682,55 @@ pub struct Spawn {
     pub side: Side,
     #[serde(default = "waves::full")]
     pub speed: u16,
+    /// Место выхода (хард): не задано (`NO_SPOT`) — у края комнаты со стороны `side`.
+    #[serde(default = "no_spot", skip_serializing_if = "is_no_spot")]
+    pub x: i32,
+    #[serde(default = "no_spot", skip_serializing_if = "is_no_spot")]
+    pub y: i32,
+    /// Первый в группе: за `hard.spawnWarn` шагов до него страница подсвечивает место.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub warn: bool,
+}
+
+/// У вредителя нет заданного места выхода.
+pub const NO_SPOT: i32 = -1;
+
+fn no_spot() -> i32 {
+    NO_SPOT
+}
+
+fn is_no_spot(v: &i32) -> bool {
+    *v == NO_SPOT
+}
+
+impl Spawn {
+    /// Выход у края комнаты со стороны `side` (спокойный режим, события волны, босс).
+    pub fn edge(at: u32, kind: PestKind, side: Side, speed: u16) -> Spawn {
+        Spawn { at, kind, side, speed, x: NO_SPOT, y: NO_SPOT, warn: false }
+    }
+}
+
+/// Событие внутри волны: одно на волну, начиная со второй, кроме волн с боссом.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaveEventKind {
+    /// Нашествие: много мышей разом с одной стороны.
+    Swarm,
+    /// Сквозняк: всех на поле сдвигает в одну сторону.
+    Draft,
+    /// Последний натиск: когда вредителей почти не осталось, выходит свежая стая со всех сторон.
+    Rush,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WaveEvent {
+    pub kind: WaveEventKind,
+    /// Шаг, на котором оно сработает; у «Последнего натиска» — 0, он ждёт, пока вредителей станет мало.
+    pub at: u32,
+    pub side: Side,
+    /// 0 — ждёт, 1 — предупреждение показано, 2 — прошло.
+    pub stage: u8,
 }
 
 /// Мокрое пятно сырости.
@@ -600,6 +748,48 @@ pub struct Puddle {
 pub struct State {
     /// Шаг внутри волны.
     pub tick: u32,
+    /// Размер комнаты в клетках; обычная — 16 × 10 (`Setup::room_percent`).
+    #[serde(default, skip_serializing_if = "Room::is_base")]
+    pub room: Room,
+    /// Протокол боя включён: события шага дополняются разбором расчёта.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trace: bool,
+    /// Звёзды за каждую пройденную волну партии по порядку (0–3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ratings: Vec<u8>,
+    /// Для оценки волны: здоровье работы на старте, сколько карт пало, лучшая серия.
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
+    pub stat_start_hp: i32,
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub stat_falls: u8,
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub stat_streak: u16,
+    /// Событие этой волны.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave_event: Option<WaveEvent>,
+    /// Опыт волны и сколько его нужно до следующего выбора усиления.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub xp: u16,
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub xp_need: u16,
+    /// Усиления на выбор прямо сейчас; пока не пусто, игра ждёт выбора (страница не ходит).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boost_offer: Vec<Boost>,
+    /// Предложения усилений, которые набраны, но ещё не открыты: игрок берёт их, когда ему удобно.
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub boost_queued: u8,
+    /// Взятые в этой волне усиления: в конце волны снимаются.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boosts: Vec<Boost>,
+    /// Заряд особой способности: растёт с убийствами, полный — `CHARGE_MAX`.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub charge: u16,
+    /// Сколько вредителей подряд побито с паузами не длиннее `STREAK_WINDOW`.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub streak: u16,
+    /// Шаг последнего убийства серии.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub streak_tick: u32,
     /// Номер волны с нуля: идущей или следующей.
     pub wave: u8,
     pub waves: u8,
@@ -609,6 +799,30 @@ pub struct State {
     /// Какой картой управляет игрок.
     pub control: u8,
     pub pests: Vec<Pest>,
+    /// Пыль на полу.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drops: Vec<DustPile>,
+    /// Оружие на полу.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weapon_drops: Vec<weapons::WeaponDrop>,
+    /// Оружие, унесённое ворами: номер вора и что унёс. Падает рядом, когда вора побьют.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weapon_loot: Vec<(u32, weapons::WeaponKind, u8, u16)>,
+    /// Горящие лужи от огненных горшков.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fires: Vec<weapons::Fire>,
+    /// Мины на полу.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mines: Vec<weapons::Mine>,
+    /// Счётчик номеров оружия на полу: номера не повторяются и не зависят от шага.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub weapon_seq: u32,
+    /// Сколько вредителей подряд побито без выпадения оружия: шанс понемногу растёт.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub weapon_pity: u16,
+    /// Что сделало оружие каждого вида за партию (для «Итога партии»).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weapon_tally: Vec<weapons::Tally>,
     pub shots: Vec<Shot>,
     pub spawns: Vec<Spawn>,
     pub next_id: u32,
@@ -701,6 +915,9 @@ pub struct State {
     pub unlocked_items: Vec<Item>,
     #[serde(default)]
     pub unlocked_lands: Vec<LandKind>,
+    /// Виды оружия, открытые печатью.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unlocked_weapons: Vec<weapons::WeaponKind>,
     /// Босс идущей волны, пока он жив (`boss.rs`).
     #[serde(default)]
     pub boss: Option<boss::Boss>,
@@ -710,10 +927,30 @@ pub struct State {
     /// Какой босс в конце идущей или следующей волны (для расписания на странице).
     #[serde(default)]
     pub boss_next: Option<PestKind>,
+    /// Хард: на каком шаге кончается идущая волна. В спокойном режиме 0.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub wave_end: u32,
+    /// Хард: за сколько шагов до выхода группы показано место, и какая по счёту волна с
+    /// боссом. Для страницы (числа баланса в её состояние не попадают); в спокойном 0.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub spawn_warn: u32,
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub boss_every: u8,
+    /// Хард: на каком шаге волны выходит босс.
+    #[serde(default, skip_serializing_if = "is_zero32")]
+    pub boss_at: u32,
     /// Числа, с которыми партия началась (`Setup::balance`, поправленные
-    /// «Тяжёлым»). Идущая партия доигрывается с ними, что бы ни сохранил админ.
+    /// хардом). Идущая партия доигрывается с ними, что бы ни сохранил админ.
     #[serde(default, skip_serializing_if = "is_light")]
     pub balance: std::sync::Arc<balance::Balance>,
+}
+
+impl State {
+    /// Хард по новым правилам: волны по таймеру, работа внизу. Партия старого «Тяжёлого»
+    /// (`hard`, но работа в центре) доигрывается по прежним правилам.
+    pub fn timed(&self) -> bool {
+        self.hard && self.room.low
+    }
 }
 
 thread_local! {
@@ -751,12 +988,63 @@ pub enum Who {
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum Event {
     WaveBegun { wave: u8 },
+    /// Разбор расчёта: только при `State::trace` (протокол боя). Стоит в потоке сразу перед
+    /// своим `Hit` (урон) или самостоятельно (лечение, заблокированный урон); проверка
+    /// (`audit.rs`) на этот порядок опирается.
+    Calc(Calc),
     Spawned { id: u32, pest: PestKind, side: Side },
+    /// Хард: через `steps` шагов в этом месте выйдет группа (`kind` — первый вид).
+    SpawnWarned { kind: PestKind, x: i32, y: i32, steps: u32 },
+    /// Вор схватил пыль с пола.
+    Stolen { id: u32, amount: i32, x: i32, y: i32 },
+    /// Вредитель замахнулся: через `WINDUP_STEPS` шагов будет удар.
+    Windup { id: u32, x: i32, y: i32 },
     /// `ability` — урон способностью, а не обычным ударом.
     Hit { by: Who, to: Who, amount: i32, x: i32, y: i32, ability: bool },
+    /// Новое свойство выстрела сработало: только для показа, урон идёт событиями `Hit`.
+    ShotFx { kind: ShotFxKind, x: i32, y: i32, x2: i32, y2: i32 },
     Healed { slot: u8, amount: i32 },
     /// `dust` — сколько пыли за него.
     PestDown { id: u32, pest: PestKind, x: i32, y: i32, dust: i32 },
+    /// Серия убийств: сколько подряд.
+    Streak { n: u16 },
+    /// Оценка пройденной волны: звёзды и какие из трёх условий выполнены
+    /// (работа без урона, серия, все карты на ногах).
+    WaveRated { wave: u8, stars: u8, flags: [bool; 3] },
+    /// Через `steps` шагов начнётся событие волны; новые вредители уже стоят в расписании.
+    WaveEventWarned { kind: WaveEventKind, side: Side, steps: u32 },
+    /// Событие началось (у «Сквозняка» — вот сейчас сдвигает).
+    WaveEventBegun { kind: WaveEventKind, side: Side },
+    /// Набралось опыта: на выбор три усиления на волну.
+    BoostOffered { options: Vec<Boost> },
+    /// Волна кончилась, а `count` усилений не выбраны: вместо них `dust` пыли.
+    BoostLapsed { count: u8, dust: i32 },
+    /// Усиление взято.
+    BoostTaken { boost: Boost },
+    /// Карта `slot` применила особую способность: удар по площади из точки.
+    Special { slot: u8, x: i32, y: i32, radius: i32 },
+    /// Оружие куплено картой `slot`.
+    WeaponBought { slot: u8, kind: weapons::WeaponKind, price: i32 },
+    /// Найденное оружие выброшено между волнами.
+    WeaponDiscarded { slot: u8, kind: weapons::WeaponKind },
+    /// Оружие продано, `refund` возвращено.
+    WeaponSold { slot: u8, kind: weapons::WeaponKind, refund: i32 },
+    /// Оружие выстрелило из карты `slot` в сторону точки `(tx, ty)`.
+    WeaponFired { slot: u8, kind: weapons::WeaponKind, level: u8, x: i32, y: i32, tx: i32, ty: i32 },
+    /// Оружие упало на пол (выпало или выброшено).
+    WeaponDropped { id: u32, kind: weapons::WeaponKind, level: u8, x: i32, y: i32 },
+    /// Карта `slot` подобрала оружие `id` с пола; `level` — какой уровень стал в слоте.
+    WeaponTaken { slot: u8, kind: weapons::WeaponKind, level: u8, id: u32 },
+    /// Оружие на полу пропало: никто не подобрал.
+    WeaponLost { id: u32 },
+    /// Вор `id` унёс оружие с пола.
+    WeaponStolen { id: u32, kind: weapons::WeaponKind, x: i32, y: i32 },
+    /// Заряды кончились, оружие ушло из слота.
+    WeaponSpent { slot: u8, kind: weapons::WeaponKind },
+    /// Пыль упала на пол.
+    Dropped { id: u32, x: i32, y: i32, amount: i32 },
+    /// Карту `slot` подобрала пыль.
+    Collected { slot: u8, amount: i32, x: i32, y: i32 },
     Fell { slot: u8 },
     Switched { slot: u8 },
     Acted { slot: u8, action: Action, x: i32, y: i32 },
@@ -765,17 +1053,16 @@ pub enum Event {
     WaveCleared { wave: u8, dust: i32 },
     RewardTaken { reward: Reward },
     Bought { item: Item, price: i32 },
-    Upgraded { slot: u8, branch: u8, upgrade: Upgrade },
-    Boosted { slot: u8 },
-    Finished { slot: u8, branch: u8, upgrade: Upgrade },
-    /// Ступень возвращена; `price` — сколько заплачено.
-    Retaken { slot: u8, branch: u8, price: i32 },
-    /// Взято улучшение версии 3; `rank` — какой теперь у него ранг.
+    /// Последнее улучшение возвращено; `price` — сколько заплачено.
+    Retaken { slot: u8, price: i32 },
+    /// Взято улучшение; `rank` — какой теперь у него ранг.
     Picked { slot: u8, up: upgrades::Up, rank: u8 },
     /// «Другие варианты»: список заменён, `price` заплачено.
     MoreOptions { of: OfferKind, price: i32 },
     /// Вариант убран до конца партии.
     Removed { of: OfferKind, index: u8 },
+    /// Улучшение убрано из предложений карты до конца партии.
+    RemovedUpgrade { slot: u8, up: upgrades::Up },
     /// Предмет продан, `refund` возвращено.
     Sold { item: Item, refund: i32 },
     Placed { land: LandKind, cx: u8, cy: u8 },
@@ -857,48 +1144,51 @@ fn toward(ax: i32, ay: i32, bx: i32, by: i32, len: i32) -> (i32, i32) {
     )
 }
 
-fn clamp_room(x: i32, y: i32) -> (i32, i32) {
-    (x.clamp(EDGE, ROOM_W - EDGE), y.clamp(EDGE, ROOM_H - EDGE))
+fn clamp_room(room: Room, x: i32, y: i32) -> (i32, i32) {
+    (x.clamp(EDGE, room.w() - EDGE), y.clamp(EDGE, room.h() - EDGE))
 }
 
 /// Карта не заходит на работу.
-fn off_work(x: i32, y: i32) -> (i32, i32) {
+fn off_work(room: Room, x: i32, y: i32) -> (i32, i32) {
+    let (cx, cy) = (room.cx(), room.cy());
     let min = WORK_RADIUS + FIGHTER_RADIUS;
-    let d = dist(x, y, CENTER_X, CENTER_Y);
+    let d = dist(x, y, cx, cy);
     if d >= min {
         return (x, y);
     }
     if d == 0 {
-        return (CENTER_X, CENTER_Y + min);
+        return (cx, if room.low { cy - min } else { cy + min });
     }
-    let (dx, dy) = toward(CENTER_X, CENTER_Y, x, y, min);
-    (CENTER_X + dx, CENTER_Y + dy)
+    let (dx, dy) = toward(cx, cy, x, y, min);
+    (cx + dx, cy + dy)
 }
 
 /// Где карты стоят в начале волны: герой под работой, помощники по бокам.
-pub fn home(slot: u8) -> (i32, i32) {
+pub fn home(room: Room, slot: u8) -> (i32, i32) {
+    let (cx, cy) = (room.cx(), room.cy());
     match slot {
-        0 => (CENTER_X, CENTER_Y + 1800),
-        1 => (CENTER_X - 1700, CENTER_Y),
-        _ => (CENTER_X + 1700, CENTER_Y),
+        // Работа внизу (хард): герой стоит над ней, места под ней нет.
+        0 if room.low => (cx, cy - 1800),
+        0 => (cx, cy + 1800),
+        1 => (cx - 1700, cy),
+        _ => (cx + 1700, cy),
     }
 }
 
-fn on_land(lands: &[Land], x: i32, y: i32, kind: LandKind) -> Option<usize> {
-    let (cx, cy) = ground::cell_of(x, y);
+fn on_land(room: Room, lands: &[Land], x: i32, y: i32, kind: LandKind) -> Option<usize> {
+    let (cx, cy) = ground::cell_of(room, x, y);
     lands.iter().position(|l| l.kind == kind && i32::from(l.cx) == cx && i32::from(l.cy) == cy)
 }
 
 // ── Числа карты ─────────────────────────────────────────────────────────
 
-/// Пересчитать числа карты: показатели, уровень обороны, взятые ступени
-/// дерева, награды и купленное. Здоровье, которое прибавилось, прибавляется
-/// и к нынешнему; потерянное не возвращается.
+/// Пересчитать числа карты: показатели, уровень обороны, взятые улучшения,
+/// награды и купленное. Здоровье, которое прибавилось, прибавляется и к
+/// нынешнему; потерянное не возвращается.
 pub fn refit(f: &mut Fighter, m: &Mods, quick: u8, b: &balance::Balance) {
     let n = card::numbers(b, &f.card.stats);
-    let lvl = i32::from(f.card.level.clamp(1, tree::LEVEL_MAX));
-    let boosts = i32::from(f.boosts.min(b.rewards.boost_max.clamp(0, 255) as u8));
-    let grow = |v: i32| v * (100 + b.heroes.level_growth * (lvl - 1) + b.rewards.boost_percent * boosts) / 100;
+    let lvl = i32::from(f.card.level.clamp(1, level::LEVEL_MAX));
+    let grow = |v: i32| v * (100 + b.heroes.level_growth * (lvl - 1)) / 100;
     let mut max_hp = grow(n.max_hp);
     let mut hit = grow(n.hit);
     let mut armor = n.armor;
@@ -907,35 +1197,8 @@ pub fn refit(f: &mut Fighter, m: &Mods, quick: u8, b: &balance::Balance) {
     let mut cut = [100; 3];
     let mut power = [100; 3];
     let mut guard = b.heroes.still_armor + m.still_guard;
-    let t = f.card.tree();
-    let fin = f.card.finishes;
     let team = f.team;
     let ef = &b.effects;
-    let mut fx: Vec<Fx> = Vec::new();
-    for (bi, branch) in t.iter().enumerate() {
-        for (si, up) in branch.iter().take(f.taken[bi].min(tree::STEPS as u8) as usize).enumerate() {
-            // Четвёртая ступень дерева версии 2 — один из двух финалов: тот, что взят.
-            let up = match (fin, si == tree::STEPS - 1) {
-                (Some(fin), true) => match f.finish[bi] {
-                    1 | 2 => fin[bi][f.finish[bi] as usize - 1],
-                    _ => continue,
-                },
-                _ => *up,
-            };
-            match up {
-                Upgrade::Fx(x) => fx.push(x),
-                Upgrade::Vs => {}
-                Upgrade::Hit => hit += b.rewards.tree_hit,
-                Upgrade::Health => max_hp += b.rewards.tree_health,
-                Upgrade::Armor => armor += b.rewards.tree_armor,
-                Upgrade::Reach => radius += b.rewards.tree_reach,
-                Upgrade::Speed => speed += b.rewards.tree_speed,
-                Upgrade::StillGuard => guard += b.rewards.tree_still_guard,
-                Upgrade::Faster(k) => cut[(k as usize).min(2)] -= b.rewards.tree_faster,
-                Upgrade::Stronger(k) => power[(k as usize).min(2)] += b.rewards.tree_stronger,
-            }
-        }
-    }
     // Свойство расы: всегда включено, у каждой расы одно.
     match f.card.stats.race.as_str() {
         "people" => max_hp += ef.race_people_health,
@@ -958,7 +1221,7 @@ pub fn refit(f: &mut Fighter, m: &Mods, quick: u8, b: &balance::Balance) {
         radius += m.helper_reach;
         armor += m.helper_armor;
     }
-    // Улучшения версии 3: общие дают числа сразу, остальные читает `act`.
+    // Улучшения: общие дают числа сразу, остальные читает `act`.
     for &u in &f.ups {
         let g = &b.upgrades;
         match u {
@@ -967,6 +1230,14 @@ pub fn refit(f: &mut Fighter, m: &Mods, quick: u8, b: &balance::Balance) {
             upgrades::Up::Reach => radius += g.gen_reach,
             upgrades::Up::Speed => speed += g.gen_speed,
             upgrades::Up::Stand => guard += g.gen_stand,
+            // Ускорение способности: откат короче у той клавиши, где она стоит.
+            upgrades::Up::HealQuick => quicker(&f.actions, &mut cut, Action::Heal, g.heal_quick_cut),
+            upgrades::Up::ShotQuick => quicker(&f.actions, &mut cut, Action::Shot, g.shot_quick_cut),
+            upgrades::Up::AreaQuick => quicker(&f.actions, &mut cut, Action::Area, g.area_quick_cut),
+            upgrades::Up::DashQuick => quicker(&f.actions, &mut cut, Action::Dash, g.dash_quick_cut),
+            upgrades::Up::SlowQuick => quicker(&f.actions, &mut cut, Action::Slow, g.slow_quick_cut),
+            upgrades::Up::ShieldQuick => quicker(&f.actions, &mut cut, Action::Shield, g.shield_quick_cut),
+            upgrades::Up::ThrowQuick => quicker(&f.actions, &mut cut, Action::Throw, g.throw_quick_cut),
             _ => {}
         }
     }
@@ -996,14 +1267,19 @@ pub fn refit(f: &mut Fighter, m: &Mods, quick: u8, b: &balance::Balance) {
     f.cut = cut;
     f.power = power;
     f.guard = guard;
-    f.fx = fx;
 }
 
-fn fighter(slot: u8, mut card: Member, m: &Mods, quick: u8, b: &balance::Balance) -> Fighter {
-    // Дерево — в состоянии всегда, черновик тоже: страница показывает ровно
-    // то, что применит движок, и не строит черновик сама.
-    card.tree = Some(card.tree());
-    let (x, y) = home(slot);
+/// Сделать откат способности `action` короче на `by` процентов.
+fn quicker(actions: &[Action; 3], cut: &mut [i32; 3], action: Action, by: i32) {
+    for (k, a) in actions.iter().enumerate() {
+        if *a == action {
+            cut[k] -= by;
+        }
+    }
+}
+
+fn fighter(room: Room, slot: u8, card: Member, m: &Mods, quick: u8, b: &balance::Balance) -> Fighter {
+    let (x, y) = home(room, slot);
     let mut f = Fighter {
         slot,
         x,
@@ -1023,19 +1299,21 @@ fn fighter(slot: u8, mut card: Member, m: &Mods, quick: u8, b: &balance::Balance
         shield: 0,
         shield_left: 0,
         fallen: false,
+        vx: 0,
+        vy: 0,
+        kx: 0,
+        ky: 0,
         card,
-        taken: [0; 3],
         points: 0,
-        boosts: 0,
         cut: [100; 3],
         power: [100; 3],
         guard: b.heroes.still_armor,
-        finish: [0; 3],
-        fx: Vec::new(),
         retaken: false,
         team: team::Team::default(),
         ups: Vec::new(),
         menu: Vec::new(),
+        banned: Vec::new(),
+        weapons: Vec::new(),
     };
     refit(&mut f, m, quick, b);
     f
@@ -1045,6 +1323,10 @@ fn fighter(slot: u8, mut card: Member, m: &Mods, quick: u8, b: &balance::Balance
 
 pub fn new_game(setup: &Setup) -> State {
     let mods = Mods::default();
+    let mut room = Room::for_percent(setup.room_percent);
+    if setup.hard {
+        room = room.lowered();
+    }
     let mut bal = setup.balance.clone().clamped().for_play(setup.hard);
     let squad: Vec<Fighter> = setup
         .squad
@@ -1053,13 +1335,18 @@ pub fn new_game(setup: &Setup) -> State {
         .enumerate()
         .map(|(i, c)| {
             let mut c = c.clone();
-            c.level = c.level.clamp(1, tree::LEVEL_MAX);
-            fighter(i as u8, c, &mods, 0, &bal)
+            c.level = c.level.clamp(1, level::LEVEL_MAX);
+            fighter(room, i as u8, c, &mods, 0, &bal)
         })
         .collect();
     let levels: u32 = squad.iter().map(|f| u32::from(f.card.level)).sum();
     let squad_level = (levels / squad.len().max(1) as u32).max(1) as u8;
-    let mut plan = setup.waves.clone().filter(|w| !w.is_empty()).unwrap_or_else(waves::built_in);
+    let mut plan = if setup.hard {
+        // Хард играет по своему расписанию: волны автора рассчитаны на спокойный режим.
+        waves::hard_plan(&bal.hard)
+    } else {
+        setup.waves.clone().filter(|w| !w.is_empty()).unwrap_or_else(waves::built_in)
+    };
     if let Some(limit) = setup.wave_limit {
         plan.truncate(limit.max(1) as usize);
     } else if setup.endless {
@@ -1074,6 +1361,8 @@ pub fn new_game(setup: &Setup) -> State {
     let squad_len = squad.len();
     let mut s = State {
         tick: 0,
+        room,
+        trace: setup.trace,
         wave: 0,
         waves: plan.len() as u8,
         phase: Phase::Ready,
@@ -1081,6 +1370,14 @@ pub fn new_game(setup: &Setup) -> State {
         squad,
         control: 0,
         pests: Vec::new(),
+        drops: Vec::new(),
+        weapon_drops: Vec::new(),
+        weapon_loot: Vec::new(),
+        fires: Vec::new(),
+        mines: Vec::new(),
+        weapon_pity: 0,
+        weapon_seq: 0,
+        weapon_tally: Vec::new(),
         shots: Vec::new(),
         spawns: Vec::new(),
         next_id: 1,
@@ -1115,9 +1412,27 @@ pub fn new_game(setup: &Setup) -> State {
         work_shield: 0,
         unlocked_items: setup.unlocked_items.clone(),
         unlocked_lands: setup.unlocked_lands.clone(),
+        unlocked_weapons: setup.unlocked_weapons.clone(),
         boss: None,
         boss_called: false,
+        ratings: Vec::new(),
+        stat_start_hp: 0,
+        stat_falls: 0,
+        stat_streak: 0,
+        wave_event: None,
+        xp: 0,
+        xp_need: 0,
+        boost_offer: Vec::new(),
+        boost_queued: 0,
+        boosts: Vec::new(),
+        charge: 0,
+        streak: 0,
+        streak_tick: 0,
         boss_next: None,
+        wave_end: 0,
+        spawn_warn: if setup.hard { bal.hard.spawn_warn.max(0) as u32 } else { 0 },
+        boss_every: if setup.hard { bal.hard.boss_every.clamp(1, 255) as u8 } else { 0 },
+        boss_at: if setup.hard { bal.hard.boss_at.max(0) as u32 } else { 0 },
         balance: std::sync::Arc::new(bal),
     };
     if setup.condition.is_some() {
@@ -1128,7 +1443,7 @@ pub fn new_game(setup: &Setup) -> State {
     s
 }
 
-/// Расписание волны с учётом ступени «Тяжёлый».
+/// Расписание волны с учётом харда.
 fn wave_groups(s: &State, wave: u8) -> Vec<waves::Group> {
     let groups = s.plan.get(wave as usize).cloned().unwrap_or_default();
     if s.hard { waves::harder(&groups, s.balance.hard.count_percent) } else { groups }
@@ -1142,7 +1457,7 @@ pub fn begin_wave(mut s: State) -> (State, Vec<Event>) {
         return (s, Vec::new());
     }
     for f in &mut s.squad {
-        let (x, y) = home(f.slot);
+        let (x, y) = home(s.room, f.slot);
         f.x = x;
         f.y = y;
         if f.fallen {
@@ -1151,25 +1466,46 @@ pub fn begin_wave(mut s: State) -> (State, Vec<Event>) {
         }
         f.ready = [0; 3];
         f.cooldown = 0;
+        (f.vx, f.vy, f.kx, f.ky) = (0, 0, 0, 0);
         f.still = 0;
         f.shield = 0;
         f.shield_left = 0;
     }
     s.control = 0;
     s.tick = 0;
+    end_boosts(&mut s);
+    s.wave_end = if s.timed() { waves::hard_wave_len(&s.balance.hard, s.wave) } else { 0 };
+    s.wave_event = plan_wave_event(&s);
+    s.stat_start_hp = s.work.hp;
+    s.stat_falls = 0;
+    s.stat_streak = 0;
+    s.xp = 0;
+    s.boost_offer.clear();
+    s.boost_queued = 0;
+    s.streak = 0;
+    s.streak_tick = 0;
     s.pests.clear();
+    s.drops.clear();
     s.shots.clear();
     s.puddles.clear();
     s.shop.clear();
     s.boss = None;
     s.boss_called = false;
-    s.boss_next = boss::kind_for(s.wave);
+    s.boss_next = boss::kind_in(&s, s.wave);
     s.work_shield = s.mods.work_shield;
-    s.spawns = wave_groups(&s, s.wave)
-        .iter()
-        .flat_map(|g| (0..g.count as u32).map(move |i| Spawn { at: g.at + i * waves::GAP, kind: g.kind, side: g.side, speed: g.speed }))
-        .collect();
+    s.spawns = if s.timed() {
+        hard_spawns(&s)
+    } else {
+        wave_groups(&s, s.wave)
+            .iter()
+            .flat_map(|g| (0..g.count as u32).map(move |i| Spawn::edge(g.at + i * waves::GAP, g.kind, g.side, g.speed)))
+            .collect()
+    };
     s.spawns.sort_by_key(|sp| sp.at);
+    // Первое предложение — после трети опыта волны, а не после семи убийств:
+    // в большой волне усиление выходит один-два раза, а не пять.
+    let wave_xp = s.spawns.len() as u32 * u32::from(XP_PER_KILL);
+    s.xp_need = (wave_xp * XP_FIRST_SHARE / 100).clamp(u32::from(XP_FIRST), u32::from(u16::MAX)) as u16;
     s.phase = Phase::Fighting;
     let wave = s.wave;
     (s, vec![Event::WaveBegun { wave }])
@@ -1185,17 +1521,25 @@ pub fn step(mut s: State, input: &Input) -> (State, Vec<Event>) {
     s.tick += 1;
     s.work_shield = s.work_shield.saturating_sub(1);
 
+    warn_spawns(&mut s, &mut ev);
     spawn_due(&mut s, &mut ev);
+    wave_events(&mut s, &mut ev);
     boss::call(&mut s, &mut ev);
     boss::act(&mut s, &mut ev);
+    drift(&mut s);
     play_input(&mut s, input, &mut ev);
     fighters_strike(&mut s, &mut ev);
     move_shots(&mut s, &mut ev);
+    weapons::zones(&mut s, &mut ev);
     pests_act(&mut s, &mut ev);
     ground_acts(&mut s, &mut ev);
     boss::burn(&mut s, input, &mut ev);
     push_apart(&mut s);
     bury(&mut s, &mut ev);
+    collect(&mut s, &mut ev);
+    weapons::collect(&mut s, &mut ev);
+    queens(&mut s);
+    offer_boost(&mut s, &mut ev);
     settle(&mut s, &mut ev);
     stats::tally(&mut s, &ev);
 
@@ -1203,31 +1547,59 @@ pub fn step(mut s: State, input: &Input) -> (State, Vec<Event>) {
 }
 
 /// Точка входа вредителя с этой стороны комнаты.
-pub(crate) fn entry(seed: &mut u64, side: Side, spread: i32) -> (i32, i32) {
+pub(crate) fn entry(room: Room, seed: &mut u64, side: Side, spread: i32) -> (i32, i32) {
     let off = rng::spread(seed, spread);
     match side {
-        Side::Top => (CENTER_X + off, EDGE),
-        Side::Bottom => (CENTER_X + off, ROOM_H - EDGE),
-        Side::Left => (EDGE, CENTER_Y + off * 3 / 5),
-        Side::Right => (ROOM_W - EDGE, CENTER_Y + off * 3 / 5),
+        Side::Top => (room.cx() + off, EDGE),
+        Side::Bottom => (room.cx() + off, room.h() - EDGE),
+        Side::Left => (EDGE, room.cy() + off * 3 / 5),
+        Side::Right => (room.w() - EDGE, room.cy() + off * 3 / 5),
     }
 }
 
 /// Здоровье вредителя в этой волне: с каждой волной крепче, сильный отряд и
-/// ступень «Тяжёлый» прибавляют сверху.
+/// хард прибавляют сверху.
 pub(crate) fn scaled_hp(s: &State, kind: PestKind) -> i32 {
     let b = &s.balance;
     let beyond = if s.endless { i32::from(s.wave).saturating_sub(9).max(0) * b.effects.endless_hp_step } else { 0 };
     let growth = 100 + b.growth.wave * s.wave as i32 + b.growth.level * (i32::from(s.squad_level) - 1) + beyond;
-    let hp = b.pest(kind).hp * growth / 100;
+    let mut hp = b.pest(kind).hp * growth / 100;
+    // Оружие даёт игроку силу, поэтому с ним вредители крепче (число `weapons.enemyHp`).
+    if b.weapons.on != 0 {
+        hp = hp * (100 + b.weapons.enemy_hp) / 100;
+    }
     if s.hard { hp * b.hard.hp_percent / 100 } else { hp }
 }
 
 fn spawn_due(s: &mut State, ev: &mut Vec<Event>) {
     while s.spawns.first().is_some_and(|sp| sp.at <= s.tick) {
+        // Хард: на поле не больше `pestsMax`, остальные ждут, пока кого-то побьют.
+        if s.timed() && live_pests(s) >= s.balance.hard.pests_max.max(1) as usize {
+            break;
+        }
         let sp = s.spawns.remove(0);
-        let (x, y) = entry(&mut s.seed, sp.side, s.balance.pests.entry_spread);
-        let hp = scaled_hp(s, sp.kind);
+        let (x, y) = if sp.x == NO_SPOT {
+            let (x, y) = entry(s.room, &mut s.seed, sp.side, s.balance.pests.entry_spread);
+            // Хард: выход у края не ближе радиуса к работе (нижний край у неё под боком) — вместо него верхний.
+            let near = i64::from(s.balance.hard.spawn_radius).pow(2);
+            if s.timed() && i64::from(x - s.room.cx()).pow(2) + i64::from(y - s.room.cy()).pow(2) < near { (x, EDGE) } else { (x, y) }
+        } else {
+            (sp.x, sp.y)
+        };
+        let mut hp = scaled_hp(s, sp.kind);
+        let mut speed = sp.speed;
+        let variant = roll_variant(s, sp.kind);
+        match variant {
+            VARIANT_QUICK => {
+                hp = (hp * VARIANT_QUICK_HP / 100).max(1);
+                speed = (i32::from(speed) * VARIANT_QUICK_SPEED / 100) as u16;
+            }
+            VARIANT_BIG => {
+                hp = hp * VARIANT_BIG_HP / 100;
+                speed = (i32::from(speed) * VARIANT_BIG_SPEED / 100) as u16;
+            }
+            _ => {}
+        }
         let id = s.next_id;
         s.next_id += 1;
         let target = choose_target(s, sp.kind, x, y);
@@ -1244,15 +1616,198 @@ fn spawn_due(s: &mut State, ev: &mut Vec<Event>) {
             cooldown: 0,
             target,
             slow_left: 0,
-            brittle: false,
+            deep: 0,
             wx,
             wy,
             blocked: 0,
             drip: s.balance.pests.drip_every.clamp(0, 65535) as u16,
             life: s.balance.pests.sunbeam_life.clamp(0, 65535) as u16,
-            speed: sp.speed,
+            speed,
+            variant,
+            windup: 0,
+            loot: 0,
+            kx: 0,
+            ky: 0,
         });
         ev.push(Event::Spawned { id, pest: sp.kind, side: sp.side });
+    }
+}
+
+/// Вредителей на поле, которых считает предел `pestsMax`: без лучей и босса.
+fn live_pests(s: &State) -> usize {
+    s.pests.iter().filter(|p| p.hp > 0 && p.kind.targetable() && p.kind != PestKind::SunBoss).count()
+}
+
+/// Расписание волны харда: каждая группа выходит в своём месте комнаты не ближе
+/// `spawnRadius` к работе, участники разбросаны вокруг места на `spawnSpread`.
+/// Места берутся из зерна, выведенного из зерна партии и номера волны: ход
+/// самой волны они не сдвигают.
+fn hard_spawns(s: &State) -> Vec<Spawn> {
+    let h = &s.balance.hard;
+    let mut seed = s.seed ^ 0xA076_1D64_78BD_642F_u64.wrapping_mul(u64::from(s.wave) + 1);
+    let (w, hgt) = (s.room.w(), s.room.h());
+    let margin = EDGE + 400;
+    let (wx, wy) = (s.room.cx(), s.room.cy());
+    let min2 = i64::from(h.spawn_radius) * i64::from(h.spawn_radius);
+    let mut out = Vec::new();
+    // Первая группа выходит не раньше, чем успеет показаться подсветка места.
+    let lead = h.spawn_warn.max(0) as u32;
+    for g in wave_groups(s, s.wave) {
+        // Место группы: несколько попыток, не ближе радиуса к работе; не вышло — самый дальний угол.
+        let mut spot = (margin, margin);
+        let mut best = -1i64;
+        for _ in 0..24 {
+            let x = margin + (rng::next(&mut seed) % (w - 2 * margin).max(1) as u64) as i32;
+            let y = margin + (rng::next(&mut seed) % (hgt - 2 * margin).max(1) as u64) as i32;
+            let d2 = i64::from(x - wx).pow(2) + i64::from(y - wy).pow(2);
+            if d2 >= min2 {
+                spot = (x, y);
+                break;
+            }
+            if d2 > best {
+                best = d2;
+                spot = (x, y);
+            }
+        }
+        // Луч солнца светит из окна: окно в стене, не посреди комнаты и не за работой.
+        if g.kind.is_beam() {
+            let (top, left, right) = (spot.1, spot.0, w - spot.0);
+            spot = if top <= left && top <= right {
+                (spot.0, EDGE)
+            } else if left <= right {
+                (EDGE, spot.1)
+            } else {
+                (w - EDGE, spot.1)
+            };
+        }
+        for i in 0..u32::from(g.count) {
+            let ox = rng::spread(&mut seed, h.spawn_spread);
+            let oy = rng::spread(&mut seed, h.spawn_spread);
+            out.push(Spawn {
+                at: lead + g.at + i * waves::GAP,
+                kind: g.kind,
+                side: g.side,
+                speed: g.speed,
+                x: (spot.0 + ox).clamp(EDGE, w - EDGE),
+                y: (spot.1 + oy).clamp(EDGE, hgt - EDGE),
+                warn: i == 0,
+            });
+        }
+    }
+    out
+}
+
+/// Хард: за `spawnWarn` шагов до первого в группе сообщить место выхода.
+fn warn_spawns(s: &mut State, ev: &mut Vec<Event>) {
+    if !s.timed() {
+        return;
+    }
+    let steps = s.balance.hard.spawn_warn.max(1) as u32;
+    let due = s.tick + steps;
+    for sp in s.spawns.iter().filter(|sp| sp.warn && sp.x != NO_SPOT) {
+        // Группа, у которой подсветка уже пропущена (волна началась позже), не предупреждает.
+        if sp.at == due {
+            ev.push(Event::SpawnWarned { kind: sp.kind, x: sp.x, y: sp.y, steps });
+        } else if sp.at > due {
+            break;
+        }
+    }
+}
+
+/// Шустрая разновидность: доли обычного здоровья и скорости, проценты.
+pub const VARIANT_QUICK: u8 = 1;
+pub const VARIANT_QUICK_HP: i32 = 65;
+pub const VARIANT_QUICK_SPEED: i32 = 135;
+/// Крупная разновидность: крепче и медленнее, даёт больше пыли.
+pub const VARIANT_BIG: u8 = 2;
+pub const VARIANT_BIG_HP: i32 = 200;
+pub const VARIANT_BIG_SPEED: i32 = 80;
+/// Доли шустрых и крупных среди мышей и моли, проценты.
+pub const VARIANT_QUICK_SHARE: u64 = 18;
+pub const VARIANT_BIG_SHARE: u64 = 12;
+
+/// Разновидность нового вредителя: бросок зерна партии; у остальных видов её нет.
+fn roll_variant(s: &mut State, kind: PestKind) -> u8 {
+    if !matches!(kind, PestKind::Mouse | PestKind::Moth) {
+        return 0;
+    }
+    let r = rng::next(&mut s.seed) % 100;
+    if r < VARIANT_QUICK_SHARE {
+        VARIANT_QUICK
+    } else if r < VARIANT_QUICK_SHARE + VARIANT_BIG_SHARE {
+        VARIANT_BIG
+    } else {
+        0
+    }
+}
+
+/// Шагов, за которые карта разгоняется до полной скорости и останавливается.
+pub const ACCEL_STEPS: i32 = 3;
+/// Шагов замаха вредителя перед ударом.
+pub const WINDUP_STEPS: u16 = 6;
+/// Серия убийств держится, пока между убийствами не больше этого числа шагов (2 с).
+pub const STREAK_WINDOW: u32 = 60;
+/// Каждое такое по счёту убийство серии даёт ещё одну пылинку.
+pub const STREAK_BONUS_EVERY: u16 = 8;
+/// Серия убийств для звезды за волну.
+pub const RATING_STREAK: u16 = 8;
+/// Шагов между предупреждением о событии волны и самим событием (3 с).
+pub const EVENT_WARN: u32 = 90;
+/// Сколько мышей в «Нашествии» и на сколько единиц «Сквозняк» сдвигает.
+pub const SWARM_COUNT: u32 = 20;
+pub const DRAFT_FORCE: i32 = 3000;
+/// Матка выпускает моль раз в 5 с; молей на поле не больше шести.
+pub const QUEEN_EVERY: u32 = 150;
+pub const QUEEN_MOTHS_MAX: usize = 6;
+/// Мыши ближе этого к вожаку бегут на 30 % быстрее.
+pub const ALPHA_AURA: i32 = 2500;
+/// Полный заряд особой способности.
+pub const CHARGE_MAX: u16 = 100;
+/// Опыт за вредителя, нужный для первого выбора усиления и прибавка к нему за каждый выбор.
+pub const XP_PER_KILL: u16 = 10;
+pub const XP_FIRST: u16 = 40;
+/// Доля опыта волны (в процентах), после которой выходит первое предложение.
+pub const XP_FIRST_SHARE: u32 = 15;
+/// Каждое следующее предложение в волне требует на столько процентов больше опыта.
+pub const XP_STEP_PERCENT: u16 = 25;
+/// Максимум ждущих предложений усилений (кроме открытого).
+pub const BOOST_QUEUE_MAX: u8 = 3;
+/// Пыль за каждое усиление, которое не выбрали до конца волны.
+pub const BOOST_LAPSE_DUST: i32 = 8;
+/// Заряд за убитого вредителя и за босса.
+pub const CHARGE_PER_KILL: u16 = 8;
+pub const CHARGE_BOSS: u16 = 40;
+/// Особая способность: радиус удара вокруг карты, урон в процентах от удара карты, отбрасывание.
+pub const SPECIAL_RADIUS: i32 = 3200;
+pub const SPECIAL_DAMAGE_PERCENT: i32 = 300;
+pub const SPECIAL_KNOCK: i32 = 2400;
+/// Сколько шагов пыль лежит на полу (10 с).
+pub const DROP_LIFE: u16 = 300;
+/// Пыль подбирается, когда карта ближе этого.
+pub const PICKUP_REACH: i32 = 1100;
+/// Ближе этого пыль сама тянется к карте.
+pub const MAGNET_REACH: i32 = 3600;
+pub const MAGNET_SPEED: i32 = 260;
+/// Больше пыли на полу не бывает: лишняя подбирается сразу.
+pub const DROPS_MAX: usize = 40;
+
+fn approach(v: i32, to: i32, by: i32) -> i32 {
+    if v < to { (v + by).min(to) } else { (v - by).max(to) }
+}
+
+/// Отбрасывание идёт несколькими шагами: скорость каждый шаг падает на треть.
+fn drift(s: &mut State) {
+    for f in s.squad.iter_mut().filter(|f| f.kx != 0 || f.ky != 0) {
+        let (x, y) = clamp_room(s.room, f.x + f.kx, f.y + f.ky);
+        (f.x, f.y) = off_work(s.room, x, y);
+        f.kx = f.kx * 2 / 3;
+        f.ky = f.ky * 2 / 3;
+    }
+    for p in s.pests.iter_mut().filter(|p| p.kx != 0 || p.ky != 0) {
+        let (x, y) = clamp_room(s.room, p.x + p.kx, p.y + p.ky);
+        (p.x, p.y) = off_work(s.room, x, y);
+        p.kx = p.kx * 2 / 3;
+        p.ky = p.ky * 2 / 3;
     }
 }
 
@@ -1266,6 +1821,7 @@ fn play_input(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
     let c = s.control as usize;
     for (i, f) in s.squad.iter_mut().enumerate() {
         if f.fallen {
+            (f.vx, f.vy) = (0, 0);
             continue;
         }
         let mut dx = 0;
@@ -1284,18 +1840,36 @@ fn play_input(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
                 dx += 1;
             }
         }
+        let (mut tx, mut ty) = (0, 0);
         if dx == 0 && dy == 0 {
             f.still = f.still.saturating_add(1);
-            continue;
+        } else {
+            f.still = 0;
+            // По диагонали не быстрее, чем по прямой: 707/1000 ≈ 1/√2.
+            let v = if dx != 0 && dy != 0 { f.speed * 707 / 1000 } else { f.speed };
+            (tx, ty) = (dx * v, dy * v);
         }
-        f.still = 0;
-        // По диагонали не быстрее, чем по прямой: 707/1000 ≈ 1/√2.
-        let v = if dx != 0 && dy != 0 { f.speed * 707 / 1000 } else { f.speed };
-        let (x, y) = clamp_room(f.x + dx * v, f.y + dy * v);
-        (f.x, f.y) = off_work(x, y);
+        // Скорость растёт и гаснет за `ACCEL_STEPS` шагов, а не сразу.
+        let by = (f.speed / ACCEL_STEPS).max(1);
+        f.vx = approach(f.vx, tx, by);
+        f.vy = approach(f.vy, ty, by);
+        if f.vx != 0 || f.vy != 0 {
+            let (x, y) = clamp_room(s.room, f.x + f.vx, f.y + f.vy);
+            (f.x, f.y) = off_work(s.room, x, y);
+        }
     }
 
-    let (ax, ay) = clamp_room(input.aim_x, input.aim_y);
+    weapons::drop_pressed(s, input, ev);
+    if input.pressed & PRESS_SPECIAL != 0 {
+        special(s, c, ev);
+    }
+    for (i, bit) in PRESS_BOOST.into_iter().enumerate() {
+        if input.pressed & bit != 0 && !s.boost_offer.is_empty() {
+            take_boost(s, i, ev);
+            break;
+        }
+    }
+    let (ax, ay) = clamp_room(s.room, input.aim_x, input.aim_y);
     let pressed = if input.auto { input.pressed | auto_presses(s, ax, ay) } else { input.pressed };
     let presses = [PRESS_ACT1, PRESS_ACT2, PRESS_ACT3];
     for (k, bit) in presses.into_iter().enumerate() {
@@ -1308,18 +1882,129 @@ fn play_input(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
         }
         let action = f.actions[k];
         act(s, c, k, ax, ay, ev);
-        let mut cut = s.squad[c].cut[k];
-        let (heavy, quick) = (s.balance.effects.heavy_cut, s.balance.effects.dash_quick_cut);
-        let f = &s.squad[c];
-        if (action == Action::Shot && f.has(Fx::ShotHeavy)) || (action == Action::Throw && f.has(Fx::ThrowHeavy)) {
-            cut += heavy;
-        }
-        if action == Action::Dash && f.has(Fx::DashQuick) {
-            cut -= quick;
-        }
-        let cut = cut.clamp(20, 200) as u32;
-        s.squad[c].ready[k] = (u32::from(s.balance.cooldown(action)) * cut / 100) as u16;
+        let cut = s.squad[c].cut[k].clamp(20, 200) as u32;
+        let base = if action == Action::Shot && !s.squad[c].card.shot.is_empty() {
+            shooter_abilities(s, c).cooldown_shot.clamp(0, i32::from(u16::MAX)) as u16
+        } else {
+            s.balance.cooldown(action)
+        };
+        s.squad[c].ready[k] = (u32::from(base) * cut / 100) as u16;
     }
+    weapons::fire(s, ax, ay, ev);
+}
+
+/// Набрали опыт — предложить три усиления. Выбор не тратит зерно партии: он
+/// берёт своё из зерна, номера волны и числа прежних выборов, чтобы ход
+/// вредителей не менялся от того, брал ли игрок что-то.
+fn offer_boost(s: &mut State, ev: &mut Vec<Event>) {
+    if s.xp_need == 0 || s.xp < s.xp_need || s.phase != Phase::Fighting {
+        return;
+    }
+    // Открытое предложение уже ждёт игрока: новое встаёт в очередь, но не больше предела.
+    if !s.boost_offer.is_empty() && s.boost_queued >= BOOST_QUEUE_MAX {
+        return;
+    }
+    s.xp -= s.xp_need;
+    let step = (u32::from(s.xp_need) * u32::from(XP_STEP_PERCENT) / 100).max(u32::from(XP_PER_KILL));
+    if s.boost_offer.is_empty() {
+        make_offer(s, ev);
+    } else {
+        s.boost_queued += 1;
+    }
+    s.xp_need = (u32::from(s.xp_need) + step).min(u32::from(u16::MAX)) as u16;
+}
+
+/// Три разных усиления на выбор: из зерна, номера волны, порога опыта и длины очереди.
+fn make_offer(s: &mut State, ev: &mut Vec<Event>) {
+    let mut seed = s.seed ^ (u64::from(s.wave) << 40) ^ (u64::from(s.xp_need) << 20) ^ (u64::from(s.boost_queued) << 8) ^ 0xB005_7ED5;
+    let mut pool: Vec<Boost> = Boost::ALL.to_vec();
+    let mut options = Vec::new();
+    for _ in 0..3 {
+        let i = (rng::next(&mut seed) % pool.len() as u64) as usize;
+        options.push(pool.remove(i));
+    }
+    s.boost_offer = options.clone();
+    ev.push(Event::BoostOffered { options });
+}
+
+fn take_boost(s: &mut State, index: usize, ev: &mut Vec<Event>) {
+    let Some(&boost) = s.boost_offer.get(index) else { return };
+    s.boost_offer.clear();
+    if s.boost_queued > 0 {
+        s.boost_queued -= 1;
+        make_offer(s, ev);
+    }
+    change_boost(s, boost, 1, ev);
+    if boost.lasts() {
+        s.boosts.push(boost);
+    }
+    ev.push(Event::BoostTaken { boost });
+}
+
+/// Применить усиление (`sign` 1) или снять его (`sign` -1).
+fn change_boost(s: &mut State, boost: Boost, sign: i32, ev: &mut Vec<Event>) {
+    let r = s.balance.rewards.clone();
+    match boost {
+        Boost::Damage => s.mods.all_hit += sign * r.damage,
+        Boost::Armor => s.mods.all_armor += sign * r.armor,
+        Boost::Speed => s.mods.all_speed += sign * r.speed,
+        Boost::Reach => s.mods.all_reach += sign * r.reach,
+        Boost::Quicker => s.mods.quick_items = (i32::from(s.mods.quick_items) + sign).clamp(0, 255) as u8,
+        Boost::Greed => s.mods.dust_per_kill += sign,
+        Boost::Mending if sign > 0 => {
+            let trace = s.trace;
+            for f in s.squad.iter_mut().filter(|f| !f.fallen) {
+                let (want, before) = (f.max_hp * 4 / 10, f.hp);
+                f.hp = (f.hp + want).min(f.max_hp);
+                if trace {
+                    ev.push(Event::Calc(Calc {
+                        kind: CalcKind::Heal,
+                        src: None,
+                        by: Who::Fighter(f.slot),
+                        to: Who::Fighter(f.slot),
+                        base: want,
+                        steps: vec![Step::new("mending", 40, want, want), Step::new("cap", f.max_hp - before, want, f.hp - before)],
+                        dealt: f.hp - before,
+                        hp_before: before,
+                        hp_after: f.hp,
+                    }));
+                }
+            }
+        }
+        Boost::Charge if sign > 0 => s.charge = (s.charge + CHARGE_MAX / 2).min(CHARGE_MAX),
+        _ => {}
+    }
+    if boost.lasts() {
+        refit_all(s);
+    }
+}
+
+/// Конец волны: усиления на волну снимаются.
+fn end_boosts(s: &mut State) {
+    for b in std::mem::take(&mut s.boosts) {
+        change_boost(s, b, -1, &mut Vec::new());
+    }
+}
+
+/// Особая способность: когда заряд полон, карта под управлением бьёт всех
+/// вредителей вокруг себя утроенным ударом и отбрасывает их. Заряд обнуляется.
+fn special(s: &mut State, c: usize, ev: &mut Vec<Event>) {
+    if s.charge < CHARGE_MAX {
+        return;
+    }
+    let Some(f) = s.squad.get(c).filter(|f| !f.fallen) else { return };
+    let (x, y, slot) = (f.x, f.y, f.slot);
+    let damage = f.hit * SPECIAL_DAMAGE_PERCENT / 100;
+    s.charge = 0;
+    ev.push(Event::Special { slot, x, y, radius: SPECIAL_RADIUS });
+    let m = s.mods.clone();
+    let bal = s.balance.clone();
+    let trace = s.trace;
+    let r2 = i64::from(SPECIAL_RADIUS) * i64::from(SPECIAL_RADIUS);
+    for p in s.pests.iter_mut().filter(|p| p.hp > 0 && p.kind.targetable() && dist2(p.x, p.y, x, y) <= r2) {
+        hurt_pest(p, &m, &bal, Who::Fighter(slot), damage, true, Src::Special, trace, ev);
+    }
+    knock_back(s, x, y, SPECIAL_RADIUS, SPECIAL_KNOCK);
 }
 
 /// Какие способности карты под управлением сработали бы сами: у точки мыши
@@ -1333,6 +2018,22 @@ pub fn auto_presses(s: &State, ax: i32, ay: i32) -> u8 {
     };
     let aimed = at_aim(NEAR_AIM).count();
     let to_aim = dist(f.x, f.y, ax, ay);
+    // Выстрел достаёт на «скорость × срок», минус широкое попадание у цели (полтора
+    // радиуса, как в `move_shots`). При общих числах это ровно 9000, как было раньше;
+    // у сборки и с улучшением «Дальний выстрел» — свои числа карты, а не общая цифра.
+    let shot_reach = {
+        let ab = shooter_abilities(s, s.control as usize);
+        let rank = i32::from(upgrades::rank_of(&f.ups, upgrades::Up::ShotRange));
+        let life = i64::from(ab.shot_life) * i64::from(100 + rank * s.balance.upgrades.shot_range_percent) / 100;
+        (i64::from(ab.shot_speed) * life - i64::from(ab.shot_hit_radius) * 3 / 2).max(0)
+    };
+    // Бросок долетает на «шаги × скорость»; «Бросок дальше» прибавляет шаги (при общих числах 9000).
+    let throw_reach = {
+        let ab = shooter_abilities(s, s.control as usize);
+        let rank = i32::from(upgrades::rank_of(&f.ups, upgrades::Up::ThrowFar));
+        let far = i64::from(ab.throw_max_steps.max(1)) * i64::from(100 + rank * s.balance.upgrades.throw_far_percent) / 100;
+        far * i64::from(ab.throw_step.max(1))
+    };
     let close = |r: i32| {
         at_aim(NEAR_AIM).any(|p| dist2(p.x, p.y, f.x, f.y) <= (r as i64) * (r as i64))
     };
@@ -1342,8 +2043,8 @@ pub fn auto_presses(s: &State, ax: i32, ay: i32) -> u8 {
             continue;
         }
         let fire = match action {
-            Action::Shot => aimed > 0 && to_aim <= 9000,
-            Action::Throw => aimed > 0 && to_aim <= 9000,
+            Action::Shot => aimed > 0 && i64::from(to_aim) <= shot_reach,
+            Action::Throw => aimed > 0 && i64::from(to_aim) <= throw_reach,
             Action::Dash => aimed > 0 && to_aim <= 3400,
             Action::Area => close(s.balance.abilities.area_radius + s.mods.area_extra),
             Action::Shield => close(s.balance.abilities.shield_radius - 500),
@@ -1362,6 +2063,17 @@ pub fn auto_presses(s: &State, ax: i32, ay: i32) -> u8 {
     bits
 }
 
+/// Числа способностей карты: общие из баланса, поверх них — её сборка выстрела.
+pub(crate) fn shooter_abilities(s: &State, slot: usize) -> balance::AbilitiesBalance {
+    let mut ab = s.balance.abilities.clone();
+    if let Some(f) = s.squad.get(slot) {
+        if !f.card.shot.is_empty() {
+            shot_build::apply(&mut ab, &f.card.shot);
+        }
+    }
+    ab
+}
+
 fn next_alive(s: &State, from: u8) -> Option<u8> {
     let n = s.squad.len() as u8;
     (1..=n).map(|d| (from + d) % n).find(|&i| !s.squad[i as usize].fallen)
@@ -1375,11 +2087,9 @@ fn act(s: &mut State, c: usize, k: usize, ax: i32, ay: i32, ev: &mut Vec<Event>)
     let slot = c as u8;
     let m = s.mods.clone();
     let bal = s.balance.clone();
-    let ab = &bal.abilities;
-    let ef = &bal.effects;
-    let fxs = s.squad[c].fx.clone();
-    let has = |x: Fx| fxs.contains(&x);
-    // Улучшения версии 3: ранг каждого и числа за ранг.
+    let ab_own = shooter_abilities(s, c);
+    let ab = &ab_own;
+    // Улучшения: ранг каждого и числа за ранг.
     let ups = s.squad[c].ups.clone();
     let rk = |u: upgrades::Up| i32::from(upgrades::rank_of(&ups, u));
     let g = &bal.upgrades;
@@ -1392,15 +2102,22 @@ fn act(s: &mut State, c: usize, k: usize, ax: i32, ay: i32, ev: &mut Vec<Event>)
             let (vx, vy) = if vx == 0 && vy == 0 { (0, -ab.shot_speed) } else { (vx, vy) };
             let id = s.next_id;
             s.next_id += 1;
-            let fx_pierce = if has(Fx::ShotPierce) { ef.shot_pierce.clamp(0, 255) as u8 } else { 0 }
-                + if has(Fx::ShotRicochet) { ef.shot_ricochet.clamp(0, 255) as u8 } else { 0 }
-                + (rk(Up::ShotPierce) * g.shot_pierce).clamp(0, 255) as u8;
+            let fx_pierce = (rk(Up::ShotPierce) * g.shot_pierce).clamp(0, 255) as u8;
             let mut damage = hit * ab.shot_damage / 100;
-            if has(Fx::ShotHeavy) {
-                damage = more(damage, ef.heavy_percent);
-            }
+            damage = more(damage, rk(Up::ShotStrong) * g.shot_strong_percent);
             // «Дальний выстрел» летит дальше и бьёт сильнее (половина прибавки к дальности).
             damage = more(damage, rk(Up::ShotRange) * g.shot_range_percent / 2);
+            let left = more(ab.shot_life, rk(Up::ShotRange) * g.shot_range_percent).clamp(1, 65535) as u16;
+            // Сочетание «Замедляющий выстрел»: задетый замедляется.
+            let slow = if rk(Up::SlowingShot) > 0 { (g.slowing_shot_steps * rk(Up::SlowingShot)).clamp(0, 65535) as u16 } else { 0 };
+            let slow = slow.max(ab.shot_slow_steps.clamp(0, 65535) as u16);
+            // Помощь прицела: вредитель, ближе всех к курсору, получает более широкое попадание.
+            let assist = s
+                .pests
+                .iter()
+                .filter(|p| p.hp > 0 && p.kind.targetable() && dist2(p.x, p.y, ax, ay) <= 1200 * 1200)
+                .min_by_key(|p| dist2(p.x, p.y, ax, ay))
+                .map_or(0, |p| p.id);
             s.shots.push(Shot {
                 id,
                 slot,
@@ -1408,29 +2125,60 @@ fn act(s: &mut State, c: usize, k: usize, ax: i32, ay: i32, ev: &mut Vec<Event>)
                 y: fy,
                 vx,
                 vy,
-                left: more(ab.shot_life, rk(Up::ShotRange) * g.shot_range_percent).clamp(1, 65535) as u16,
+                left,
                 damage,
                 area: 0,
-                pierce: m.pierce.saturating_add(fx_pierce),
+                pierce: m.pierce.saturating_add(fx_pierce).saturating_add(ab.shot_pierce.clamp(0, 255) as u8),
                 last: 0,
-                // Сочетание «Замедляющий выстрел»: задетый замедляется.
-                slow: if rk(Up::SlowingShot) > 0 { (g.slowing_shot_steps * rk(Up::SlowingShot)).clamp(0, 65535) as u16 } else { 0 },
+                last2: 0,
+                slow,
+                assist,
+                bounces: ab.shot_bounces.clamp(0, 255) as u8,
+                frag: false,
+                back: false,
+                span: left,
+                weapon: 0,
             });
+            // «Залп»: по одному добавочному выстрелу за ранг, по очереди в обе стороны от прицела.
+            for n in 1..=(rk(Up::ShotVolley) + ab.shot_volley) {
+                let tilt = g.shot_volley_spread * ((n + 1) / 2) * if n % 2 == 1 { 1 } else { -1 };
+                let id = s.next_id;
+                s.next_id += 1;
+                s.shots.push(Shot {
+                    id,
+                    slot,
+                    x: fx,
+                    y: fy,
+                    vx: vx - vy * tilt / 100,
+                    vy: vy + vx * tilt / 100,
+                    left,
+                    damage: damage * g.shot_volley_percent / 100,
+                    area: 0,
+                    pierce: 0,
+                    last: 0,
+                    last2: 0,
+                    slow,
+                    assist,
+                    bounces: ab.shot_bounces.clamp(0, 255) as u8,
+                    frag: false,
+                    back: false,
+                    span: left,
+                    weapon: 0,
+                });
+            }
         }
         Action::Throw => {
             let d = dist(fx, fy, ax, ay).max(1);
-            let left = (d / ab.throw_step.max(1)).clamp(1, ab.throw_max_steps.max(1)) as u16;
+            let far = more(ab.throw_max_steps.max(1), rk(Up::ThrowFar) * g.throw_far_percent);
+            // Дольше `far` шагов бросок не летит: если цель дальше, он падает на предельной
+            // дальности. Раньше скорость подгонялась под цель, и «Бросок дальше» ничего не менял.
+            let d = d.min(far * ab.throw_step.max(1));
+            let left = (d / ab.throw_step.max(1)).clamp(1, far) as u16;
             let (vx, vy) = toward(fx, fy, ax, ay, d / left as i32);
             let id = s.next_id;
             s.next_id += 1;
-            let mut area = ab.throw_radius + m.area_extra;
-            if has(Fx::ThrowWide) {
-                area = more(area, ef.wide_percent);
-            }
-            let mut damage = hit * ab.throw_damage / 100;
-            if has(Fx::ThrowHeavy) {
-                damage = more(damage, ef.heavy_percent);
-            }
+            let area = more(ab.throw_radius + m.area_extra, rk(Up::ThrowWide) * g.throw_wide_percent);
+            let damage = more(hit * ab.throw_damage / 100, rk(Up::ThrowStrong) * g.throw_strong_percent);
             s.shots.push(Shot {
                 id,
                 slot,
@@ -1443,62 +2191,92 @@ fn act(s: &mut State, c: usize, k: usize, ax: i32, ay: i32, ev: &mut Vec<Event>)
                 area,
                 pierce: 0,
                 last: 0,
-                slow: if has(Fx::ThrowSlow) { ef.throw_slow_steps.clamp(0, 65535) as u16 } else { 0 },
+                last2: 0,
+                slow: (rk(Up::ThrowSlow) * g.throw_slow_steps).clamp(0, 65535) as u16,
+                assist: 0,
+                bounces: 0,
+                frag: false,
+                back: false,
+                span: 0,
+                weapon: 0,
             });
         }
         Action::Area => {
             let mut r = ab.area_radius + m.area_extra;
-            if has(Fx::AreaWide) {
-                r = more(r, ef.wide_percent);
-            }
             r = more(r, rk(Up::AreaWide) * g.area_wide_percent);
-            area_damage(s, Who::Fighter(slot), fx, fy, r, hit * ab.area_damage / 100, ev);
+            // «Удар издалека»: центр сдвигается к мыши, не дальше предела.
+            let shift = dist(fx, fy, ax, ay).min(g.area_far * rk(Up::AreaFar));
+            let (sx, sy) = toward(fx, fy, ax, ay, shift);
+            let (cx, cy) = clamp_room(s.room, fx + sx, fy + sy);
+            let damage = more(hit * ab.area_damage / 100, rk(Up::AreaStrong) * g.area_strong_percent);
+            area_damage(s, Who::Fighter(slot), cx, cy, r, damage, Src::Ability, ev);
             if rk(Up::AreaKnock) > 0 {
-                knock_back(s, fx, fy, r, g.area_knock * rk(Up::AreaKnock));
+                knock_back(s, cx, cy, r, g.area_knock * rk(Up::AreaKnock));
+            }
+            if rk(Up::AreaPull) > 0 {
+                pull_in(s, cx, cy, r, g.area_pull * rk(Up::AreaPull));
             }
             if rk(Up::StickyWave) > 0 {
                 let steps = (g.sticky_wave_steps * rk(Up::StickyWave)).clamp(0, 65535) as u16;
                 let r2 = (r as i64) * (r as i64);
-                for p in s.pests.iter_mut().filter(|p| p.kind.targetable() && dist2(p.x, p.y, fx, fy) <= r2) {
-                    p.slow_left = p.slow_left.max(steps);
-                }
-            }
-            if has(Fx::AreaKnock) {
-                knock_back(s, fx, fy, r, ef.knock_back);
-            }
-            if has(Fx::AreaStun) {
-                let steps = ef.stun_steps.clamp(0, 65535) as u16;
-                let r2 = (r as i64) * (r as i64);
-                for p in s.pests.iter_mut().filter(|p| p.kind.targetable() && dist2(p.x, p.y, fx, fy) <= r2) {
+                for p in s.pests.iter_mut().filter(|p| p.kind.targetable() && dist2(p.x, p.y, cx, cy) <= r2) {
                     p.slow_left = p.slow_left.max(steps);
                 }
             }
         }
         Action::Dash => {
-            let mut max = ab.dash_length;
-            if has(Fx::DashLong) {
-                max = more(max, ef.dash_long_percent);
-            }
-            max = more(max, rk(Up::DashLong) * g.dash_long_percent);
+            let max = more(ab.dash_length, rk(Up::DashLong) * g.dash_long_percent);
             // «Рывок длиннее» ещё и бьёт сильнее (половина прибавки к длине).
             let hit = more(hit, rk(Up::DashLong) * g.dash_long_percent / 2);
+            let hit = more(hit, rk(Up::DashStrong) * g.dash_strong_percent);
+            let dash_r = more(ab.dash_radius, rk(Up::DashWide) * g.dash_wide_percent);
             let len = dist(fx, fy, ax, ay).min(max);
             let (dx, dy) = toward(fx, fy, ax, ay, len);
-            let (x, y) = clamp_room(fx + dx, fy + dy);
-            let (x, y) = off_work(x, y);
+            let (x, y) = clamp_room(s.room, fx + dx, fy + dy);
+            let (x, y) = off_work(s.room, x, y);
             s.squad[c].x = x;
             s.squad[c].y = y;
-            area_damage(s, Who::Fighter(slot), x, y, ab.dash_radius, hit * ab.dash_damage / 100, ev);
-            if has(Fx::DashTwice) {
-                area_damage(s, Who::Fighter(slot), fx, fy, ab.dash_radius, hit * ab.dash_damage / 100, ev);
-            }
+            area_damage(s, Who::Fighter(slot), x, y, dash_r, hit * ab.dash_damage / 100, Src::Ability, ev);
             if rk(Up::DashTwice) > 0 {
                 let part = hit * ab.dash_damage / 100 * (g.dash_twice_percent * rk(Up::DashTwice)).min(300) / 100;
-                area_damage(s, Who::Fighter(slot), fx, fy, ab.dash_radius, part, ev);
+                area_damage(s, Who::Fighter(slot), fx, fy, dash_r, part, Src::Ability, ev);
+            }
+            if rk(Up::DashSweep) > 0 {
+                // «Рывок бьёт по пути»: три удара между началом и концом.
+                let part = hit * ab.dash_damage / 100 * rk(Up::DashSweep) * g.dash_sweep_percent / 100;
+                for t in 1..=3 {
+                    area_damage(s, Who::Fighter(slot), fx + (x - fx) * t / 4, fy + (y - fy) * t / 4, dash_r, part, Src::Ability, ev);
+                }
+            }
+            if rk(Up::DashShield) > 0 {
+                // «Рывок со щитом»: карты у места приземления получают часть щита.
+                let steps = (ab.shield_steps / 2).clamp(0, 65535) as u16;
+                for f in s.squad.iter_mut().filter(|f| !f.fallen && dist(f.x, f.y, x, y) <= ab.shield_radius / 2) {
+                    let amount = f.max_hp / ab.shield_divisor.max(1) * rk(Up::DashShield) * g.dash_shield_percent / 100;
+                    f.shield = f.shield.max(amount);
+                    f.shield_left = f.shield_left.max(steps);
+                }
+            }
+            if rk(Up::DashHeals) > 0 {
+                // «Рывок лечит»: карты у начала, конца и середины пути.
+                let mid = ((fx + x) / 2, (fy + y) / 2);
+                for f in s.squad.iter_mut().filter(|f| {
+                    !f.fallen && [(fx, fy), mid, (x, y)].iter().any(|&(px, py)| dist(f.x, f.y, px, py) <= dash_r * 2)
+                }) {
+                    let want = f.max_hp / ab.heal_divisor.max(1) * rk(Up::DashHeals) * g.dash_heals_percent / 100;
+                    let amount = want.min(f.max_hp - f.hp);
+                    if amount > 0 {
+                        if s.trace {
+                            ev.push(Event::Calc(Calc { kind: CalcKind::Heal, src: None, by: Who::Fighter(slot), to: Who::Fighter(f.slot), base: want, steps: vec![Step::new("cap", f.max_hp - f.hp, want, amount)], dealt: amount, hp_before: f.hp, hp_after: f.hp + amount }));
+                        }
+                        f.hp += amount;
+                        ev.push(Event::Healed { slot: f.slot, amount });
+                    }
+                }
             }
             if rk(Up::StickyTrail) > 0 {
                 let steps = (g.sticky_trail_steps * rk(Up::StickyTrail)).clamp(0, 65535) as u16;
-                let r2 = (ab.dash_radius as i64) * (ab.dash_radius as i64);
+                let r2 = (dash_r as i64) * (dash_r as i64);
                 for p in s.pests.iter_mut().filter(|p| {
                     p.kind.targetable() && (dist2(p.x, p.y, fx, fy) <= r2 || dist2(p.x, p.y, x, y) <= r2)
                 }) {
@@ -1507,61 +2285,57 @@ fn act(s: &mut State, c: usize, k: usize, ax: i32, ay: i32, ev: &mut Vec<Event>)
             }
         }
         Action::Shield => {
-            let (long, strong) = (has(Fx::ShieldLong), has(Fx::ShieldStrong));
             let shield_rank = rk(Up::ShieldStrong);
-            for f in s.squad.iter_mut().filter(|f| !f.fallen && dist(f.x, f.y, fx, fy) <= ab.shield_radius) {
-                let mut amount = f.max_hp / ab.shield_divisor.max(1) * power / 100;
-                if strong {
-                    amount = more(amount, ef.shield_strong_percent);
-                }
-                amount = more(amount, shield_rank * g.shield_strong_percent);
-                let mut steps = ab.shield_steps.clamp(0, 65535) as u16 + m.shield_extra;
-                if long {
-                    steps = more(i32::from(steps), ef.shield_long_percent).clamp(0, 65535) as u16;
-                }
+            let radius = more(ab.shield_radius, rk(Up::ShieldWide) * g.shield_wide_percent);
+            for f in s.squad.iter_mut().filter(|f| !f.fallen && dist(f.x, f.y, fx, fy) <= radius) {
+                let amount = more(f.max_hp / ab.shield_divisor.max(1) * power / 100, shield_rank * g.shield_strong_percent);
+                let steps = ab.shield_steps.clamp(0, 65535) as u16 + m.shield_extra;
+                let steps = more(i32::from(steps), rk(Up::ShieldLong) * g.shield_long_percent).clamp(0, 65535) as u16;
                 f.shield = amount;
                 f.shield_left = steps;
             }
+            if rk(Up::ShieldKnock) > 0 {
+                knock_back(s, fx, fy, ab.area_radius, g.shield_knock * rk(Up::ShieldKnock));
+            }
         }
         Action::Heal => {
-            let mut radius = ab.heal_radius;
-            if has(Fx::HealWide) {
-                radius = more(radius, ef.wide_percent);
-            }
-            let low = has(Fx::HealLow);
+            let radius = more(ab.heal_radius, rk(Up::HealWide) * g.heal_wide_percent);
             let mut total = 0;
             for f in s.squad.iter_mut().filter(|f| !f.fallen && dist(f.x, f.y, fx, fy) <= radius) {
                 let mut want = f.max_hp / ab.heal_divisor.max(1) * power / 100 * (100 + m.heal_percent) / 100;
-                if low && f.hp * 2 < f.max_hp {
-                    want = more(want, ef.heal_low_percent);
+                want = more(want, rk(Up::HealStrong) * g.heal_strong_percent);
+                if f.hp * 2 < f.max_hp {
+                    want = more(want, rk(Up::HealLow) * g.heal_low_percent);
                 }
                 let amount = want.min(f.max_hp - f.hp);
                 if amount > 0 {
+                    if s.trace {
+                        ev.push(Event::Calc(Calc { kind: CalcKind::Heal, src: None, by: Who::Fighter(slot), to: Who::Fighter(f.slot), base: want, steps: vec![Step::new("cap", f.max_hp - f.hp, want, amount)], dealt: amount, hp_before: f.hp, hp_after: f.hp + amount }));
+                    }
                     f.hp += amount;
                     total += amount;
                     ev.push(Event::Healed { slot: f.slot, amount });
                 }
             }
-            if has(Fx::HealWork) && total > 0 {
-                let gain = (total * ef.work_heal_percent / 100).min(s.work.max_hp - s.work.hp).max(0);
+            if rk(Up::HealWork) > 0 && total > 0 {
+                let gain = (total * rk(Up::HealWork) * g.heal_work_percent / 100).min(s.work.max_hp - s.work.hp).max(0);
+                if s.trace && gain > 0 {
+                    ev.push(Event::Calc(Calc { kind: CalcKind::Heal, src: None, by: Who::Fighter(slot), to: Who::Work, base: total, steps: vec![Step::new("healWork", rk(Up::HealWork), total, gain)], dealt: gain, hp_before: s.work.hp, hp_after: s.work.hp + gain }));
+                }
                 s.work.hp += gain;
             }
         }
         Action::Slow => {
-            let mut steps = (ab.slow_steps * power / 100) as u16 + m.slow_extra;
-            if has(Fx::SlowLong) {
-                steps = more(i32::from(steps), ef.slow_long_percent).clamp(0, 65535) as u16;
-            }
-            steps = more(i32::from(steps), rk(Up::SlowLong) * g.slow_long_percent).clamp(0, 65535) as u16;
-            let mut radius = ab.slow_radius;
-            if has(Fx::SlowWide) {
-                radius = more(radius, ef.wide_percent);
-            }
-            radius = more(radius, rk(Up::SlowWide) * g.slow_wide_percent);
-            let brittle = has(Fx::SlowBrittle);
+            let steps = (ab.slow_steps * power / 100) as u16 + m.slow_extra;
+            let steps = more(i32::from(steps), rk(Up::SlowLong) * g.slow_long_percent).clamp(0, 65535) as u16;
+            let radius = more(ab.slow_radius, rk(Up::SlowWide) * g.slow_wide_percent);
+            let deep = rk(Up::SlowDeep).clamp(0, 255) as u8;
             for p in s.pests.iter_mut().filter(|p| p.kind.targetable() && dist(p.x, p.y, ax, ay) <= radius) {
                 p.slow_left = steps;
-                p.brittle = brittle;
+                p.deep = deep;
+            }
+            if rk(Up::SlowHit) > 0 {
+                area_damage(s, Who::Fighter(slot), ax, ay, radius, hit * rk(Up::SlowHit) * g.slow_hit_percent / 100, Src::Ability, ev);
             }
         }
     }
@@ -1573,41 +2347,74 @@ fn knock_back(s: &mut State, x: i32, y: i32, r: i32, by: i32) {
     for p in s.pests.iter_mut().filter(|p| {
         p.hp > 0 && p.kind.targetable() && !p.kind.flies() && p.kind != PestKind::SunBoss && dist2(p.x, p.y, x, y) <= r2
     }) {
+        // Путь с затуханием на треть за шаг равен силе отбрасывания: 1/3 + 2/9 + … = 1.
         let (dx, dy) = toward(x, y, p.x, p.y, by);
-        let (nx, ny) = clamp_room(p.x + dx, p.y + dy);
-        (p.x, p.y) = off_work(nx, ny);
+        p.kx += dx / 3;
+        p.ky += dy / 3;
+    }
+}
+
+/// Притянуть вредителей вокруг точки к ней: не дальше самой точки; летающие и босс остаются.
+fn pull_in(s: &mut State, x: i32, y: i32, r: i32, by: i32) {
+    let r2 = (r as i64) * (r as i64);
+    for p in s.pests.iter_mut().filter(|p| {
+        p.hp > 0 && p.kind.targetable() && !p.kind.flies() && p.kind != PestKind::SunBoss && dist2(p.x, p.y, x, y) <= r2
+    }) {
+        let d = dist(p.x, p.y, x, y);
+        let (dx, dy) = toward(p.x, p.y, x, y, by.min(d));
+        let (nx, ny) = clamp_room(s.room, p.x + dx, p.y + dy);
+        (p.x, p.y) = off_work(s.room, nx, ny);
     }
 }
 
 /// Прибавка урона по виду вредителя от купленного.
 fn versus(m: &Mods, kind: PestKind) -> i32 {
-    let danger = if m.danger_mask & kind.bit() != 0 { m.danger } else { 0 };
-    danger + match kind {
-        PestKind::Moth => m.vs_moth,
+    match kind {
+        PestKind::Moth | PestKind::Queen => m.vs_moth,
+        PestKind::Thief | PestKind::Alpha => m.vs_mouse,
         PestKind::Mouse => m.vs_mouse,
         PestKind::Damp => m.vs_damp,
         _ => 0,
     }
 }
 
-fn hurt_pest(p: &mut Pest, m: &Mods, b: &balance::Balance, by: Who, amount: i32, ability: bool, ev: &mut Vec<Event>) {
+#[allow(clippy::too_many_arguments)]
+fn hurt_pest(p: &mut Pest, m: &Mods, b: &balance::Balance, by: Who, amount: i32, ability: bool, src: Src, tr: bool, ev: &mut Vec<Event>) {
     if p.hp <= 0 || !p.kind.targetable() {
         return;
     }
-    let mut amount = amount * (100 + versus(m, p.kind)) / 100;
-    if p.brittle && p.slow_left > 0 {
-        amount = amount * (100 + b.effects.brittle_percent) / 100;
-    }
-    let dealt = (amount - b.pest(p.kind).armor).max(1);
+    let (base, vs, armor) = (amount, versus(m, p.kind), b.pest(p.kind).armor);
+    let amount = amount * (100 + vs) / 100;
+    let after_vs = amount;
+    let dealt = (amount - armor).max(1);
+    let hp_before = p.hp;
     p.hp -= dealt;
+    if tr {
+        ev.push(Event::Calc(Calc {
+            kind: CalcKind::Damage,
+            src: Some(src),
+            by,
+            to: Who::Pest(p.id),
+            base,
+            steps: vec![
+                Step::new("versus", vs, base, after_vs),
+                Step::new("armor", armor, after_vs, after_vs - armor),
+                Step::new("floor", 1, after_vs - armor, dealt),
+            ],
+            dealt,
+            hp_before,
+            hp_after: p.hp,
+        }));
+    }
     ev.push(Event::Hit { by, to: Who::Pest(p.id), amount: dealt, x: p.x, y: p.y, ability });
 }
 
-fn area_damage(s: &mut State, by: Who, x: i32, y: i32, r: i32, amount: i32, ev: &mut Vec<Event>) {
+fn area_damage(s: &mut State, by: Who, x: i32, y: i32, r: i32, amount: i32, src: Src, ev: &mut Vec<Event>) {
     let r2 = (r as i64) * (r as i64);
+    let tr = s.trace;
     let (m, b) = (&s.mods, &s.balance);
     for p in s.pests.iter_mut().filter(|p| dist2(p.x, p.y, x, y) <= r2) {
-        hurt_pest(p, m, b, by, amount, true, ev);
+        hurt_pest(p, m, b, by, amount, true, src, tr, ev);
     }
 }
 
@@ -1625,6 +2432,10 @@ fn fighters_strike(s: &mut State, ev: &mut Vec<Event>) {
         if f.fallen || f.cooldown > 0 {
             continue;
         }
+        // Оружие в руках управляемой карты заменяет её обычный удар.
+        if i == s.control as usize && s.balance.weapons.on != 0 && weapons::replaces_blow(&f.weapons) {
+            continue;
+        }
         let (fx, fy, r) = (f.x, f.y, f.radius as i64);
         let nearest = s
             .pests
@@ -1636,21 +2447,45 @@ fn fighters_strike(s: &mut State, ev: &mut Vec<Event>) {
             .min();
         if let Some((_, j)) = nearest {
             let (hit, period) = (s.squad[i].hit, s.squad[i].period);
-            hurt_pest(&mut s.pests[j], &s.mods, &s.balance, Who::Fighter(i as u8), hit, false, ev);
+            hurt_pest(&mut s.pests[j], &s.mods, &s.balance, Who::Fighter(i as u8), hit, false, Src::Blow, s.trace, ev);
             s.squad[i].cooldown = period;
         }
     }
 }
 
 fn move_shots(s: &mut State, ev: &mut Vec<Event>) {
+    let (room_w, room_h) = (s.room.w(), s.room.h());
     let mut shots = std::mem::take(&mut s.shots);
+    let mut spawned: Vec<Shot> = Vec::new();
+    // Числа выстрела у каждой карты свои; последняя запись — общие, для чужого места.
+    let mut abs: Vec<balance::AbilitiesBalance> = (0..s.squad.len()).map(|i| shooter_abilities(s, i)).collect();
+    abs.push(s.balance.abilities.clone());
+    let spare = abs.len() - 1;
+    let abs_plain: Vec<balance::AbilitiesBalance> = abs
+        .iter()
+        .map(|a| balance::AbilitiesBalance { shot_chain_jumps: 0, shot_blast_radius: 0, shot_split: 0, shot_boomerang: 0, shot_bounces: 0, shot_knock: 0, shot_accel: 0, ..a.clone() })
+        .collect();
     shots.retain_mut(|sh| {
+        let ai = if (sh.slot as usize) < spare { sh.slot as usize } else { spare };
+        // Выстрел оружия идёт по общим числам выстрела: цепь, взрыв, осколки, возврат, рикошет и толчок от сборки карты на него не действуют.
+        let abv = if sh.weapon != 0 { &abs_plain } else { &abs };
+        // Разгон: скорость меняется на долю за шаг; бумеранг на возврате идёт со своей скоростью.
+        let accel = abv[ai].shot_accel;
+        if accel != 0 && sh.area == 0 && !sh.back {
+            let speed = isqrt((i64::from(sh.vx).pow(2) + i64::from(sh.vy).pow(2)) as i64) as i32;
+            let to = (speed * (100 + accel) / 100).clamp(100, 3000);
+            (sh.vx, sh.vy) = toward(0, 0, sh.vx, sh.vy, to);
+        }
         sh.x += sh.vx;
         sh.y += sh.vy;
         sh.left = sh.left.saturating_sub(1);
         if sh.area > 0 {
+            if sh.left == 0 && sh.weapon != 0 {
+                weapons::blast(s, sh, ev);
+                return false;
+            }
             if sh.left == 0 {
-                area_damage(s, Who::Fighter(sh.slot), sh.x, sh.y, sh.area, sh.damage, ev);
+                area_damage(s, Who::Fighter(sh.slot), sh.x, sh.y, sh.area, sh.damage, Src::Shot(sh.id), ev);
                 if sh.slow > 0 {
                     let r2 = (sh.area as i64) * (sh.area as i64);
                     for p in s.pests.iter_mut().filter(|p| p.kind.targetable() && dist2(p.x, p.y, sh.x, sh.y) <= r2) {
@@ -1661,25 +2496,171 @@ fn move_shots(s: &mut State, ev: &mut Vec<Event>) {
             }
             return true;
         }
-        let (m, b) = (&s.mods, &s.balance);
-        let reach = i64::from(b.abilities.shot_hit_radius);
-        let near = s.pests.iter_mut().find(|p| {
-            p.hp > 0 && p.kind.targetable() && p.id != sh.last && dist2(p.x, p.y, sh.x, sh.y) <= reach * reach
-        });
-        if let Some(p) = near {
-            hurt_pest(p, m, b, Who::Fighter(sh.slot), sh.damage, true, ev);
+        let (x0, y0) = (sh.x - sh.vx, sh.y - sh.vy);
+        let reach = i64::from(abv[ai].shot_hit_radius);
+        // Попадание по отрезку, пройденному за шаг: быстрый выстрел не проскакивает между проверками.
+        // Из задетых первым считается тот, кто ближе к началу отрезка.
+        let (abx, aby) = (i64::from(sh.vx), i64::from(sh.vy));
+        let len2 = (abx * abx + aby * aby).max(1);
+        let hit = s
+            .pests
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| {
+                let r = if p.id == sh.assist { reach * 3 / 2 } else { reach };
+                p.hp > 0 && p.kind.targetable() && p.id != sh.last && p.id != sh.last2 && segment_dist2(p.x, p.y, x0, y0, sh.x, sh.y) <= r * r
+            })
+            .min_by_key(|(_, p)| ((i64::from(p.x - x0)) * abx + (i64::from(p.y - y0)) * aby).clamp(0, len2))
+            .map(|(i, _)| i);
+        let mut done = false;
+        if let Some(i) = hit {
+            let by = Who::Fighter(sh.slot);
+            let (px, py, pid) = (s.pests[i].x, s.pests[i].y, s.pests[i].id);
+            let damage = weapons::hit_damage(s, sh, &s.pests[i]);
+            let hp_before = s.pests[i].hp;
+            hurt_pest(&mut s.pests[i], &s.mods, &s.balance, by, damage, true, Src::Shot(sh.id), s.trace, ev);
+            if let Some((wk, _)) = weapons::decode(sh.weapon) {
+                weapons::credit(s, wk, hp_before, s.pests[i].hp);
+            }
             if sh.slow > 0 {
-                p.slow_left = p.slow_left.max(sh.slow);
+                s.pests[i].slow_left = s.pests[i].slow_left.max(sh.slow);
+            }
+            weapons::on_hit(sh, &mut s.pests[i]);
+            let ab = abv[ai].clone();
+            // Толчок: попавшего отбрасывает вдоль выстрела.
+            if ab.shot_knock > 0 && !s.pests[i].kind.flies() && s.pests[i].kind != PestKind::SunBoss {
+                let (dx, dy) = toward(0, 0, sh.vx, sh.vy, ab.shot_knock);
+                s.pests[i].kx += dx / 3;
+                s.pests[i].ky += dy / 3;
+            }
+            // Цепь: урон перескакивает на ближайших, каждый раз слабее.
+            if ab.shot_chain_jumps > 0 {
+                let (mut cx, mut cy, mut dmg) = (px, py, sh.damage);
+                let mut seen = vec![pid];
+                let r2 = i64::from(ab.shot_chain_radius) * i64::from(ab.shot_chain_radius);
+                for _ in 0..ab.shot_chain_jumps {
+                    dmg = dmg * ab.shot_chain_percent / 100;
+                    let next = s
+                        .pests
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, q)| q.hp > 0 && q.kind.targetable() && !seen.contains(&q.id) && dist2(q.x, q.y, cx, cy) <= r2)
+                        .min_by_key(|(_, q)| dist2(q.x, q.y, cx, cy))
+                        .map(|(j, _)| j);
+                    let Some(j) = next else { break };
+                    let (qx, qy, qid) = (s.pests[j].x, s.pests[j].y, s.pests[j].id);
+                    hurt_pest(&mut s.pests[j], &s.mods, &s.balance, by, dmg.max(1), true, Src::Chain(sh.id), s.trace, ev);
+                    ev.push(Event::ShotFx { kind: ShotFxKind::Chain, x: cx, y: cy, x2: qx, y2: qy });
+                    seen.push(qid);
+                    (cx, cy) = (qx, qy);
+                }
+            }
+            // Взрыв в точке попадания. Бьёт всех в радиусе, и ту цель, в которую попал выстрел,
+            // тоже: она получает урон выстрела и урон взрыва (так задумано, подписано в балансе).
+            if ab.shot_blast_radius > 0 {
+                let dmg = (sh.damage * ab.shot_blast_percent / 100).max(1);
+                area_damage(s, by, px, py, ab.shot_blast_radius, dmg, Src::Blast(sh.id), ev);
+                ev.push(Event::ShotFx { kind: ShotFxKind::Blast, x: px, y: py, x2: ab.shot_blast_radius, y2: 0 });
+            }
+            // Осколки: веер от места попадания, у самих осколков осколков нет.
+            if ab.shot_split > 0 && !sh.frag {
+                let speed = isqrt((abx * abx + aby * aby) as i64) as i32;
+                for n in 0..ab.shot_split {
+                    // Веер симметричный относительно направления выстрела.
+                    let tilt = (n * 2 - (ab.shot_split - 1)) * 20;
+                    let (tx, ty) = (sh.vx - sh.vy * tilt / 100, sh.vy + sh.vx * tilt / 100);
+                    let (fvx, fvy) = toward(0, 0, tx, ty, (speed * 80 / 100).max(1));
+                    let id = s.next_id;
+                    s.next_id += 1;
+                    spawned.push(Shot {
+                        id,
+                        slot: sh.slot,
+                        x: px,
+                        y: py,
+                        vx: fvx,
+                        vy: fvy,
+                        left: (sh.span / 2).max(3),
+                        damage: (sh.damage * ab.shot_split_percent / 100).max(1),
+                        area: 0,
+                        pierce: 0,
+                        last: pid,
+                        last2: 0,
+                        slow: sh.slow,
+                        assist: 0,
+                        bounces: 0,
+                        frag: true,
+                        back: false,
+                        span: (sh.span / 2).max(3),
+                        weapon: 0,
+                    });
+                }
+                ev.push(Event::ShotFx { kind: ShotFxKind::Split, x: px, y: py, x2: 0, y2: 0 });
             }
             if sh.pierce == 0 {
-                return false;
+                // Бумеранг после первого попадания поворачивает назад, а не пропадает.
+                if (abv[ai].shot_boomerang > 0 || weapons::is_boomerang(sh)) && !sh.back && !sh.frag {
+                    sh.back = true;
+                    sh.left = sh.span;
+                    sh.last = pid;
+                    sh.last2 = 0;
+                    ev.push(Event::ShotFx { kind: ShotFxKind::Return, x: sh.x, y: sh.y, x2: 0, y2: 0 });
+                } else {
+                    done = true;
+                }
+            } else {
+                sh.pierce -= 1;
+                sh.last2 = sh.last;
+                sh.last = pid;
             }
-            sh.pierce -= 1;
-            sh.last = p.id;
         }
-        let inside = (0..=ROOM_W).contains(&sh.x) && (0..=ROOM_H).contains(&sh.y);
+        if done {
+            return false;
+        }
+        // Бумеранг: в конце пролёта поворачивает; на обратном пути идёт к карте и пропадает рядом с ней.
+        if (abv[ai].shot_boomerang > 0 || weapons::is_boomerang(sh)) && !sh.frag {
+            let in_room = (0..=room_w).contains(&sh.x) && (0..=room_h).contains(&sh.y);
+            if !sh.back && (sh.left == 0 || !in_room) {
+                // У стены тоже поворачивает: клампим точку, чтобы вернуться из комнаты.
+                sh.x = sh.x.clamp(0, room_w);
+                sh.y = sh.y.clamp(0, room_h);
+                sh.back = true;
+                sh.left = sh.span;
+                sh.last = 0;
+                sh.last2 = 0;
+                ev.push(Event::ShotFx { kind: ShotFxKind::Return, x: sh.x, y: sh.y, x2: 0, y2: 0 });
+            }
+            if sh.back {
+                let Some(f) = s.squad.get(sh.slot as usize) else { return false };
+                let speed = isqrt((abx * abx + aby * aby) as i64) as i32;
+                if dist(sh.x, sh.y, f.x, f.y) <= speed.max(500) {
+                    return false;
+                }
+                (sh.vx, sh.vy) = toward(sh.x, sh.y, f.x, f.y, speed.max(1));
+                return true;
+            }
+        }
+        // Рикошет: у стены выстрел отражается, пока остались отражения.
+        let inside = (0..=room_w).contains(&sh.x) && (0..=room_h).contains(&sh.y);
+        if !inside && sh.bounces > 0 {
+            if sh.x < 0 || sh.x > room_w {
+                sh.x = if sh.x < 0 { -sh.x } else { 2 * room_w - sh.x };
+                sh.vx = -sh.vx;
+            }
+            if sh.y < 0 || sh.y > room_h {
+                sh.y = if sh.y < 0 { -sh.y } else { 2 * room_h - sh.y };
+                sh.vy = -sh.vy;
+            }
+            sh.x = sh.x.clamp(0, room_w);
+            sh.y = sh.y.clamp(0, room_h);
+            sh.bounces -= 1;
+            sh.last = 0;
+            sh.last2 = 0;
+            ev.push(Event::ShotFx { kind: ShotFxKind::Ricochet, x: sh.x, y: sh.y, x2: 0, y2: 0 });
+            return sh.left > 0;
+        }
         sh.left > 0 && inside
     });
+    shots.extend(spawned);
     s.shots = shots;
 }
 
@@ -1689,7 +2670,7 @@ fn move_shots(s: &mut State, ev: &mut Vec<Event>) {
 fn choose_target(s: &State, kind: PestKind, x: i32, y: i32) -> Target {
     let alive = |i: usize| s.squad.get(i).is_some_and(|f| !f.fallen);
     match kind {
-        PestKind::Moth => s
+        PestKind::Moth | PestKind::Queen => s
             .lands
             .iter()
             .filter(|l| l.kind == LandKind::Lamp && l.hp > 0)
@@ -1700,9 +2681,15 @@ fn choose_target(s: &State, kind: PestKind, x: i32, y: i32) -> Target {
             .filter(|&(d, _)| d <= i64::from(s.balance.lands.lamp_pull).pow(2))
             .min()
             .map_or(Target::Work, |(_, id)| Target::Land(id)),
+        PestKind::Thief => {
+            let dust = s.drops.iter().map(|d| (dist2(d.x, d.y, x, y), d.id, Target::Dust(d.id)));
+            // Оружие на полу вору дороже пыли: идёт к нему, если оно не дальше пыли.
+            let arms = s.weapon_drops.iter().map(|d| (dist2(d.x, d.y, x, y), d.id, Target::Weapon(d.id)));
+            dust.chain(arms).min_by_key(|&(d, id, t)| (d, matches!(t, Target::Dust(_)), id)).map_or(Target::Work, |(_, _, t)| t)
+        }
         PestKind::Damp | PestKind::Sunbeam | PestKind::FireBeam | PestKind::SunBoss => Target::Work,
         PestKind::Cat if alive(0) => Target::Fighter(0),
-        PestKind::Cat | PestKind::Mouse => s
+        PestKind::Cat | PestKind::Mouse | PestKind::Alpha => s
             .squad
             .iter()
             .filter(|f| !f.fallen)
@@ -1713,9 +2700,11 @@ fn choose_target(s: &State, kind: PestKind, x: i32, y: i32) -> Target {
 
 fn target_point(s: &State, t: Target) -> (i32, i32) {
     match t {
-        Target::Work => (CENTER_X, CENTER_Y),
-        Target::Fighter(i) => s.squad.get(i as usize).map_or((CENTER_X, CENTER_Y), |f| (f.x, f.y)),
-        Target::Land(id) => s.lands.iter().find(|l| l.id == id).map_or((CENTER_X, CENTER_Y), |l| l.center()),
+        Target::Work => (s.room.cx(), s.room.cy()),
+        Target::Fighter(i) => s.squad.get(i as usize).map_or((s.room.cx(), s.room.cy()), |f| (f.x, f.y)),
+        Target::Land(id) => s.lands.iter().find(|l| l.id == id).map_or((s.room.cx(), s.room.cy()), |l| l.center()),
+        Target::Dust(id) => s.drops.iter().find(|d| d.id == id).map_or((s.room.cx(), s.room.cy()), |d| (d.x, d.y)),
+        Target::Weapon(id) => s.weapon_drops.iter().find(|d| d.id == id).map_or((s.room.cx(), s.room.cy()), |d| (d.x, d.y)),
     }
 }
 
@@ -1724,10 +2713,13 @@ fn target_gone(s: &State, t: Target) -> bool {
         Target::Work => false,
         Target::Fighter(i) => s.squad.get(i as usize).is_none_or(|f| f.fallen),
         Target::Land(id) => s.lands.iter().all(|l| l.id != id),
+        Target::Dust(id) => s.drops.iter().all(|d| d.id != id),
+        Target::Weapon(id) => s.weapon_drops.iter().all(|d| d.id != id),
     }
 }
 
 fn pests_act(s: &mut State, ev: &mut Vec<Event>) {
+    let alphas: Vec<(i32, i32)> = s.pests.iter().filter(|p| p.kind == PestKind::Alpha && p.hp > 0).map(|p| (p.x, p.y)).collect();
     for j in 0..s.pests.len() {
         if s.pests[j].hp <= 0 {
             continue;
@@ -1761,7 +2753,7 @@ fn pests_act(s: &mut State, ev: &mut Vec<Event>) {
         } else {
             let (wx, wy) = (s.pests[j].wx, s.pests[j].wy);
             if think || dist(px, py, wx, wy) <= n.speed || (wx, wy) == (0, 0) {
-                ground::waypoint(&s.lands, px, py, tx, ty)
+                ground::waypoint(s.room, &s.lands, px, py, tx, ty)
             } else {
                 (wx, wy)
             }
@@ -1772,34 +2764,66 @@ fn pests_act(s: &mut State, ev: &mut Vec<Event>) {
                 Target::Work => WORK_RADIUS,
                 Target::Fighter(_) => FIGHTER_RADIUS,
                 Target::Land(_) => 300,
+                Target::Dust(_) | Target::Weapon(_) => 250,
             };
-        let taped = !n.flies && on_land(&s.lands, px, py, LandKind::Tape).is_some();
+        let taped = !n.flies && on_land(s.room, &s.lands, px, py, LandKind::Tape).is_some();
         let cat_slow = if kind == PestKind::Cat { s.mods.cat_slow } else { 0 };
         let p = &mut s.pests[j];
         (p.wx, p.wy) = (wx, wy);
         p.cooldown = p.cooldown.saturating_sub(1);
         let slowed = p.slow_left > 0;
         p.slow_left = p.slow_left.saturating_sub(1);
+        if p.slow_left == 0 {
+            p.deep = 0;
+        }
         let d_target = dist(px, py, tx, ty);
         if !to_target || d_target > reach + ARRIVED {
             let mut speed = n.speed * (100 - cat_slow).max(bal.pests.min_speed_percent) / 100;
             if slowed {
                 speed = speed * bal.pests.slowed_percent / 100;
+                if p.deep > 0 {
+                    speed = speed * (100 - i32::from(p.deep) * bal.upgrades.slow_deep_percent).max(20) / 100;
+                }
             }
             if taped {
                 speed = speed * bal.lands.tape_percent / 100;
             }
             speed = speed * i32::from(p.speed) / 100;
+            // Рядом с вожаком мыши бегут быстрее.
+            if p.kind == PestKind::Mouse && alphas.iter().any(|&(ax, ay)| dist2(px, py, ax, ay) <= i64::from(ALPHA_AURA).pow(2)) {
+                speed = speed * 130 / 100;
+            }
+            // Замах начинается на подходе, за столько шагов ходьбы, сколько он
+            // длится: удар приходит тогда же, когда пришёл бы без замаха.
+            let near = to_target && p.cooldown == 0 && d_target <= reach + ARRIVED + speed.max(1) * i32::from(WINDUP_STEPS);
+            if !near {
+                p.windup = 0;
+            } else if p.windup == 0 {
+                p.windup = WINDUP_STEPS;
+                ev.push(Event::Windup { id, x: px, y: py });
+            } else if p.windup > 1 {
+                p.windup -= 1;
+            }
             let d = dist(px, py, wx, wy);
             let left = if to_target { d - reach } else { d };
             let (dx, dy) = toward(px, py, wx, wy, speed.max(1).min(left.max(0)));
-            (p.x, p.y) = clamp_room(px + dx, py + dy);
+            (p.x, p.y) = clamp_room(s.room, px + dx, py + dy);
             continue;
         }
         if p.cooldown > 0 {
             continue;
         }
-        p.cooldown = n.period;
+        if p.windup == 0 {
+            p.windup = WINDUP_STEPS;
+            ev.push(Event::Windup { id, x: px, y: py });
+            continue;
+        }
+        p.windup -= 1;
+        if p.windup > 0 {
+            continue;
+        }
+        // Замах входит в период удара: частота ударов прежняя.
+        p.cooldown = n.period.saturating_sub(WINDUP_STEPS + 1);
         strike(s, j, target, ev);
     }
 }
@@ -1812,8 +2836,20 @@ fn strike(s: &mut State, j: usize, target: Target, ev: &mut Vec<Event>) {
     if s.endless && s.wave > 9 {
         n.hit = n.hit * (100 + i32::from(s.wave - 9) * bal.effects.endless_hit_step) / 100;
     }
+    if s.timed() {
+        n.hit = n.hit * bal.hard.hit_percent / 100;
+    }
     match target {
         Target::Work => hurt_work(s, n.hit * bal.against(kind, s.work.material) / 100, Who::Pest(id), px, py, ev),
+        Target::Dust(did) => {
+            // Вор хватает кучку: она пропадает с пола и ложится ему «в мешок».
+            if let Some(i) = s.drops.iter().position(|d| d.id == did) {
+                let d = s.drops.remove(i);
+                s.pests[j].loot += d.amount;
+                ev.push(Event::Stolen { id, amount: d.amount, x: d.x, y: d.y });
+            }
+        }
+        Target::Weapon(wid) => weapons::steal(s, id, wid, ev),
         Target::Land(lid) => {
             if let Some(l) = s.lands.iter_mut().find(|l| l.id == lid) {
                 l.hp -= n.hit;
@@ -1826,29 +2862,62 @@ fn strike(s: &mut State, j: usize, target: Target, ev: &mut Vec<Event>) {
             }
         }
         Target::Fighter(i) => {
-            let rug = on_land(&s.lands, s.squad[i as usize].x, s.squad[i as usize].y, LandKind::Rug).is_some();
+            let rug = on_land(s.room, &s.lands, s.squad[i as usize].x, s.squad[i as usize].y, LandKind::Rug).is_some();
             let f = &mut s.squad[i as usize];
             let guard = if i32::from(f.still) >= bal.heroes.still_steps { f.guard } else { 0 } + if rug { bal.lands.rug_armor } else { 0 };
-            let mut amount = (n.hit - f.armor - guard).max(1);
+            let (armor_value, after_armor, after_guard) = (f.armor, n.hit - f.armor, n.hit - f.armor - guard);
+            let mut amount = after_guard.max(1);
+            let floored = amount;
+            let hp_before = f.hp;
             let soaked = amount.min(f.shield);
             f.shield -= soaked;
             amount -= soaked;
-            let reflected = if f.has(Fx::ShieldReflect) { soaked * bal.effects.reflect_percent / 100 } else { 0 };
+            let reflect = i32::from(upgrades::rank_of(&f.ups, upgrades::Up::ShieldReflect)) * bal.upgrades.shield_reflect_percent;
+            let reflected = soaked * reflect / 100;
+            let healed = soaked * i32::from(upgrades::rank_of(&f.ups, upgrades::Up::ShieldHeals)) * bal.upgrades.shield_heals_percent / 100;
             f.hp -= amount;
+            if s.trace {
+                ev.push(Event::Calc(Calc {
+                    kind: CalcKind::Damage,
+                    src: None,
+                    by: Who::Pest(id),
+                    to: Who::Fighter(i),
+                    base: n.hit,
+                    steps: vec![
+                        Step::new("armor", armor_value, n.hit, after_armor),
+                        Step::new("guard", guard, after_armor, after_guard),
+                        Step::new("floor", 1, after_guard, floored),
+                        Step::new("shield", soaked, floored, amount),
+                    ],
+                    dealt: amount,
+                    hp_before,
+                    hp_after: f.hp,
+                }));
+            }
             ev.push(Event::Hit { by: Who::Pest(id), to: Who::Fighter(i), amount, x: f.x, y: f.y, ability: false });
+            if healed > 0 {
+                let gain = healed.min((f.max_hp - f.hp).max(0));
+                if s.trace {
+                    ev.push(Event::Calc(Calc { kind: CalcKind::Heal, src: None, by: Who::Fighter(i), to: Who::Fighter(i), base: healed, steps: vec![Step::new("cap", f.max_hp - f.hp, healed, gain)], dealt: gain, hp_before: f.hp, hp_after: f.hp + gain }));
+                }
+                f.hp += gain;
+                if gain > 0 {
+                    ev.push(Event::Healed { slot: f.slot, amount: gain });
+                }
+            }
             if n.knockback > 0 {
                 let (dx, dy) = toward(px, py, f.x, f.y, n.knockback);
-                let (x, y) = clamp_room(f.x + dx, f.y + dy);
-                (f.x, f.y) = off_work(x, y);
+                f.kx += dx / 3;
+                f.ky += dy / 3;
             }
             if reflected > 0 {
                 let m = s.mods.clone();
-                hurt_pest(&mut s.pests[j], &m, &bal, Who::Fighter(i), reflected, false, ev);
+                hurt_pest(&mut s.pests[j], &m, &bal, Who::Fighter(i), reflected, false, Src::Reflect, s.trace, ev);
             }
             let thorns = s.mods.thorns;
             if thorns > 0 {
                 let m = s.mods.clone();
-                hurt_pest(&mut s.pests[j], &m, &bal, Who::Fighter(i), thorns, false, ev);
+                hurt_pest(&mut s.pests[j], &m, &bal, Who::Fighter(i), thorns, false, Src::Thorns, s.trace, ev);
             }
         }
     }
@@ -1856,10 +2925,38 @@ fn strike(s: &mut State, j: usize, target: Target, ev: &mut Vec<Event>) {
 
 fn hurt_work(s: &mut State, amount: i32, by: Who, x: i32, y: i32, ev: &mut Vec<Event>) {
     if s.work_shield > 0 {
+        if s.trace {
+            ev.push(Event::Calc(Calc {
+                kind: CalcKind::Blocked,
+                src: None,
+                by,
+                to: Who::Work,
+                base: amount,
+                steps: vec![Step::new("workShield", i32::from(s.work_shield), amount, 0)],
+                dealt: 0,
+                hp_before: s.work.hp,
+                hp_after: s.work.hp,
+            }));
+        }
         return;
     }
-    let amount = (amount - s.work.armor).max(1);
+    let (base, armor) = (amount, s.work.armor);
+    let amount = (amount - armor).max(1);
+    let hp_before = s.work.hp;
     s.work.hp -= amount;
+    if s.trace {
+        ev.push(Event::Calc(Calc {
+            kind: CalcKind::Damage,
+            src: None,
+            by,
+            to: Who::Work,
+            base,
+            steps: vec![Step::new("armor", armor, base, base - armor), Step::new("floor", 1, base - armor, amount)],
+            dealt: amount,
+            hp_before,
+            hp_after: s.work.hp,
+        }));
+    }
     ev.push(Event::Hit { by, to: Who::Work, amount, x, y, ability: false });
 }
 
@@ -1870,12 +2967,12 @@ fn beam_act(s: &mut State, j: usize, ev: &mut Vec<Event>) {
     let n = bal.pest(PestKind::Sunbeam);
     let (px, py) = (s.pests[j].x, s.pests[j].y);
     let (ox, oy) = (s.pests[j].wx, s.pests[j].wy);
-    let screened = ground::screen_between(&s.lands, ox, oy, CENTER_X, CENTER_Y);
+    let screened = ground::screen_between(s.room, &s.lands, ox, oy, s.room.cx(), s.room.cy());
     let r2 = (i64::from(bal.pests.sunbeam_block) + FIGHTER_RADIUS as i64).pow(2);
     let covered = s
         .squad
         .iter()
-        .any(|f| !f.fallen && segment_dist2(f.x, f.y, ox, oy, CENTER_X, CENTER_Y) <= r2);
+        .any(|f| !f.fallen && segment_dist2(f.x, f.y, ox, oy, s.room.cx(), s.room.cy()) <= r2);
     let p = &mut s.pests[j];
     p.blocked = if covered { p.blocked + 1 } else { p.blocked.saturating_sub(2) };
     p.life = p.life.saturating_sub(1);
@@ -1885,10 +2982,10 @@ fn beam_act(s: &mut State, j: usize, ev: &mut Vec<Event>) {
     }
     p.cooldown = p.cooldown.saturating_sub(1);
     let reach = n.range + WORK_RADIUS;
-    let d = dist(px, py, CENTER_X, CENTER_Y);
+    let d = dist(px, py, s.room.cx(), s.room.cy());
     if d > reach + ARRIVED {
         let speed = (n.speed / (1 + s.mods.beam_slow) * i32::from(p.speed) / 100).max(1);
-        let (dx, dy) = toward(px, py, CENTER_X, CENTER_Y, speed.min(d - reach));
+        let (dx, dy) = toward(px, py, s.room.cx(), s.room.cy(), speed.min(d - reach));
         (p.x, p.y) = (px + dx, py + dy);
         return;
     }
@@ -1916,12 +3013,12 @@ fn ground_acts(s: &mut State, ev: &mut Vec<Event>) {
     let m = s.mods.clone();
     let bal = s.balance.clone();
     let mut made = Vec::new();
-    let at_work = |p: &Pest| dist(p.x, p.y, CENTER_X, CENTER_Y) <= WORK_RADIUS + bal.pests.damp_range;
+    let at_work = |p: &Pest| dist(p.x, p.y, s.room.cx(), s.room.cy()) <= WORK_RADIUS + bal.pests.damp_range;
     for p in s.pests.iter_mut().filter(|p| p.kind == PestKind::Damp && p.hp > 0) {
         let near_salt = salts.iter().any(|&(_, x, y)| dist(p.x, p.y, x, y) <= bal.lands.salt_reach);
-        if on_land(&s.lands, p.x, p.y, LandKind::Salt).is_some() && s.tick.is_multiple_of(bal.pests.salt_hurt_every.max(1) as u32) {
-            let salt = on_land(&s.lands, p.x, p.y, LandKind::Salt).map_or(0, |i| s.lands[i].id);
-            hurt_pest(p, &m, &bal, Who::Land(salt), bal.pests.salt_hurt, false, ev);
+        if on_land(s.room, &s.lands, p.x, p.y, LandKind::Salt).is_some() && s.tick.is_multiple_of(bal.pests.salt_hurt_every.max(1) as u32) {
+            let salt = on_land(s.room, &s.lands, p.x, p.y, LandKind::Salt).map_or(0, |i| s.lands[i].id);
+            hurt_pest(p, &m, &bal, Who::Land(salt), bal.pests.salt_hurt, false, Src::Land, s.trace, ev);
         }
         p.drip = p.drip.saturating_sub(1);
         if p.drip == 0 {
@@ -1949,13 +3046,26 @@ fn ground_acts(s: &mut State, ev: &mut Vec<Event>) {
         let puddles = &s.puddles;
         for f in s.squad.iter_mut().filter(|f| !f.fallen) {
             if puddles.iter().any(|pd| dist2(f.x, f.y, pd.x, pd.y) <= r2) {
+                if s.trace {
+                    ev.push(Event::Calc(Calc {
+                        kind: CalcKind::Damage,
+                        src: None,
+                        by: Who::Puddle,
+                        to: Who::Fighter(f.slot),
+                        base: bal.pests.puddle_hurt,
+                        steps: vec![],
+                        dealt: bal.pests.puddle_hurt,
+                        hp_before: f.hp,
+                        hp_after: f.hp - bal.pests.puddle_hurt,
+                    }));
+                }
                 f.hp -= bal.pests.puddle_hurt;
                 ev.push(Event::Hit { by: Who::Puddle, to: Who::Fighter(f.slot), amount: bal.pests.puddle_hurt, x: f.x, y: f.y, ability: false });
             }
         }
     }
     if s.tick.is_multiple_of(bal.pests.puddle_work_every.max(1) as u32) {
-        let near = s.puddles.iter().find(|pd| dist(pd.x, pd.y, CENTER_X, CENTER_Y) <= WORK_RADIUS + bal.pests.puddle_work_reach).map(|pd| (pd.x, pd.y));
+        let near = s.puddles.iter().find(|pd| dist(pd.x, pd.y, s.room.cx(), s.room.cy()) <= WORK_RADIUS + bal.pests.puddle_work_reach).map(|pd| (pd.x, pd.y));
         if let Some((x, y)) = near {
             hurt_work(s, bal.pests.puddle_work_hurt, Who::Puddle, x, y, ev);
         }
@@ -1969,9 +3079,9 @@ fn ground_acts(s: &mut State, ev: &mut Vec<Event>) {
         }
         let (cx, cy) = (i32::from(l.cx), i32::from(l.cy));
         if let Some(p) = s.pests.iter_mut().find(|p| {
-            p.kind == PestKind::Mouse && p.hp > 0 && ground::cell_of(p.x, p.y) == (cx, cy)
+            p.kind == PestKind::Mouse && p.hp > 0 && ground::cell_of(s.room, p.x, p.y) == (cx, cy)
         }) {
-            hurt_pest(p, &m, &bal, Who::Land(l.id), bal.lands.trap_hit, false, ev);
+            hurt_pest(p, &m, &bal, Who::Land(l.id), bal.lands.trap_hit, false, Src::Land, s.trace, ev);
             ev.push(Event::Trapped { id: p.id });
             l.uses -= 1;
             l.ready = bal.lands.trap_reset.clamp(0, 65535) as u16;
@@ -1979,7 +3089,11 @@ fn ground_acts(s: &mut State, ev: &mut Vec<Event>) {
     }
     if s.tick.is_multiple_of(bal.lands.rug_heal_every.max(1) as u32) {
         for f in s.squad.iter_mut().filter(|f| !f.fallen && f.hp < f.max_hp) {
-            if on_land(&s.lands, f.x, f.y, LandKind::Rug).is_some() {
+            if on_land(s.room, &s.lands, f.x, f.y, LandKind::Rug).is_some() {
+                if s.trace {
+                    let gain = bal.lands.rug_heal;
+                    ev.push(Event::Calc(Calc { kind: CalcKind::Heal, src: None, by: Who::Fighter(f.slot), to: Who::Fighter(f.slot), base: gain, steps: vec![], dealt: gain, hp_before: f.hp, hp_after: f.hp + gain }));
+                }
                 f.hp += bal.lands.rug_heal;
             }
         }
@@ -2009,34 +3123,264 @@ fn push_apart(s: &mut State) {
             let d = isqrt(d2) as i32;
             let push = (min - d) / 2 + 1;
             let (dx, dy) = if d == 0 { (push, 0) } else { toward(pb.x, pb.y, pa.x, pa.y, push) };
-            let (ax, ay) = clamp_room(pa.x + dx, pa.y + dy);
-            let (bx, by) = clamp_room(pb.x - dx, pb.y - dy);
+            let (ax, ay) = clamp_room(s.room, pa.x + dx, pa.y + dy);
+            let (bx, by) = clamp_room(s.room, pb.x - dx, pb.y - dy);
             (s.pests[a].x, s.pests[a].y) = (ax, ay);
             (s.pests[b].x, s.pests[b].y) = (bx, by);
         }
     }
 }
 
+/// Какое событие в этой волне: первая и волны с боссом без события, дальше по кругу.
+fn plan_wave_event(s: &State) -> Option<WaveEvent> {
+    if s.wave == 0 || boss::kind_in(s, s.wave).is_some() {
+        return None;
+    }
+    let kind = [WaveEventKind::Swarm, WaveEventKind::Draft, WaveEventKind::Rush][usize::from(s.wave - 1) % 3];
+    let side = [Side::Top, Side::Right, Side::Bottom, Side::Left][(usize::from(s.wave) * 3 + 1) % 4];
+    let at = if s.timed() {
+        // В харде волна по таймеру: событие на двух третях её длины.
+        s.wave_end * 2 / 3
+    } else {
+        match kind {
+            WaveEventKind::Swarm => 900,
+            WaveEventKind::Draft => 1200,
+            WaveEventKind::Rush => 0,
+        }
+    };
+    Some(WaveEvent { kind, at, side, stage: 0 })
+}
+
+/// Вредителей, которые ещё придут или уже идут (без лучей и босса).
+fn pests_left(s: &State) -> usize {
+    s.spawns.len() + s.pests.iter().filter(|p| p.hp > 0 && p.kind.targetable() && p.kind != PestKind::SunBoss).count()
+}
+
+fn add_spawns(s: &mut State, at: u32, kind: PestKind, count: u32, side: Side) {
+    for i in 0..count {
+        s.spawns.push(Spawn::edge(at + i * 4, kind, side, waves::FULL));
+    }
+    s.spawns.sort_by_key(|sp| sp.at);
+}
+
+/// Событие волны: за `EVENT_WARN` шагов — предупреждение, потом само событие.
+fn wave_events(s: &mut State, ev: &mut Vec<Event>) {
+    let Some(mut e) = s.wave_event else { return };
+    if e.stage >= 2 {
+        return;
+    }
+    let left = pests_left(s);
+    let rush = e.kind == WaveEventKind::Rush;
+    // Раньше срока, если игрок быстро побил всех: ждать нечего.
+    let due = if s.timed() {
+        s.tick + EVENT_WARN >= e.at
+    } else if rush {
+        s.tick > 300 && left <= 3
+    } else {
+        s.tick + EVENT_WARN >= e.at || (s.tick > 300 && left <= 2)
+    };
+    if e.stage == 0 && due {
+        e.stage = 1;
+        if !rush {
+            e.at = e.at.max(s.tick + EVENT_WARN);
+        } else {
+            e.at = s.tick + EVENT_WARN;
+        }
+        let start = e.at;
+        match e.kind {
+            WaveEventKind::Swarm => add_spawns(s, start, PestKind::Mouse, SWARM_COUNT, e.side),
+            WaveEventKind::Rush => {
+                for side in [Side::Top, Side::Right, Side::Bottom, Side::Left] {
+                    add_spawns(s, start, PestKind::Mouse, 5, side);
+                }
+                add_spawns(s, start + 20, PestKind::Moth, 2, e.side);
+            }
+            WaveEventKind::Draft => {}
+        }
+        ev.push(Event::WaveEventWarned { kind: e.kind, side: e.side, steps: EVENT_WARN });
+    } else if e.stage == 1 && s.tick >= e.at {
+        e.stage = 2;
+        ev.push(Event::WaveEventBegun { kind: e.kind, side: e.side });
+        match e.kind {
+            WaveEventKind::Draft => draft(s, e.side),
+            WaveEventKind::Rush => s.charge = (s.charge + CHARGE_MAX / 2).min(CHARGE_MAX),
+            WaveEventKind::Swarm => {}
+        }
+    }
+    s.wave_event = Some(e);
+}
+
+/// Сквозняк со стороны `side`: карты и бегущие вредители сдвигаются от неё.
+fn draft(s: &mut State, side: Side) {
+    let (dx, dy) = match side {
+        Side::Top => (0, 1),
+        Side::Right => (-1, 0),
+        Side::Bottom => (0, -1),
+        Side::Left => (1, 0),
+    };
+    let push = DRAFT_FORCE / 3;
+    for f in s.squad.iter_mut().filter(|f| !f.fallen) {
+        f.kx += dx * push;
+        f.ky += dy * push;
+    }
+    for p in s.pests.iter_mut().filter(|p| p.hp > 0 && p.kind.targetable() && !p.kind.flies()) {
+        p.kx += dx * push;
+        p.ky += dy * push;
+    }
+}
+
+/// Матка раз в `QUEEN_EVERY` шагов выпускает моль рядом с собой, пока молей
+/// на поле не больше `QUEEN_MOTHS_MAX`.
+fn queens(s: &mut State) {
+    let queens: Vec<(u32, i32, i32)> = s.pests.iter().filter(|p| p.kind == PestKind::Queen && p.hp > 0).map(|p| (p.id, p.x, p.y)).collect();
+    for (id, x, y) in queens {
+        let moths = s.pests.iter().filter(|p| p.kind == PestKind::Moth && p.hp > 0).count();
+        if (s.tick + id) % QUEEN_EVERY != 0 || moths >= QUEEN_MOTHS_MAX {
+            continue;
+        }
+        let new_id = s.next_id;
+        s.next_id += 1;
+        let hp = scaled_hp(s, PestKind::Moth);
+        let target = choose_target(s, PestKind::Moth, x, y);
+        let (wx, wy) = target_point(s, target);
+        s.pests.push(Pest {
+            id: new_id,
+            kind: PestKind::Moth,
+            x,
+            y: (y + 300).min(s.room.h() - EDGE),
+            hp,
+            max_hp: hp,
+            cooldown: 0,
+            target,
+            slow_left: 0,
+            deep: 0,
+            wx,
+            wy,
+            blocked: 0,
+            drip: 0,
+            life: 0,
+            speed: waves::FULL,
+            variant: 0,
+            windup: 0,
+            loot: 0,
+            kx: 0,
+            ky: 0,
+        });
+    }
+}
+
+/// Пыль с пола попала в запас.
+fn take_drop(s: &mut State, d: &DustPile, ev: &mut Vec<Event>) {
+    s.dust += d.amount;
+    s.dust_earned += d.amount;
+    ev.push(Event::Collected { slot: s.control, amount: d.amount, x: d.x, y: d.y });
+}
+
+/// Подбор пыли: карта подошла близко — взяла; рядом — пыль сама тянется;
+/// за `DROP_LIFE` шагов никто не пришёл — пропала.
+fn collect(s: &mut State, ev: &mut Vec<Event>) {
+    if s.drops.is_empty() {
+        return;
+    }
+    let alive: Vec<(u8, i32, i32)> = s.squad.iter().filter(|f| !f.fallen).map(|f| (f.slot, f.x, f.y)).collect();
+    let mut kept = Vec::new();
+    let mut taken = Vec::new();
+    for mut d in std::mem::take(&mut s.drops) {
+        d.left = d.left.saturating_sub(1);
+        if d.left == 0 {
+            continue;
+        }
+        if let Some(&(slot, fx, fy)) = alive.iter().min_by_key(|(_, x, y)| dist2(d.x, d.y, *x, *y)) {
+            let gap = dist(d.x, d.y, fx, fy);
+            if gap <= PICKUP_REACH {
+                taken.push((slot, d));
+                continue;
+            }
+            if gap <= MAGNET_REACH {
+                let (dx, dy) = toward(d.x, d.y, fx, fy, MAGNET_SPEED.min(gap - PICKUP_REACH + 1));
+                d.x += dx;
+                d.y += dy;
+            }
+        }
+        kept.push(d);
+    }
+    s.drops = kept;
+    for (slot, d) in taken {
+        s.dust += d.amount;
+        s.dust_earned += d.amount;
+        ev.push(Event::Collected { slot, amount: d.amount, x: d.x, y: d.y });
+    }
+}
+
+/// Конец волны: вся пыль с пола уходит в запас, подбирать уже некому.
+fn collect_all(s: &mut State, ev: &mut Vec<Event>) {
+    s.weapon_drops.clear();
+    weapons::end_wave(s);
+    s.weapon_loot.clear();
+    s.fires.clear();
+    s.mines.clear();
+    for d in std::mem::take(&mut s.drops) {
+        take_drop(s, &d, ev);
+    }
+}
+
 fn bury(s: &mut State, ev: &mut Vec<Event>) {
     let bonus = s.mods.dust_per_kill;
     let bal = s.balance.clone();
-    let mut gained = 0;
+    let hard = s.timed();
+    let mut fallen: Vec<(i32, i32, i32)> = Vec::new();
+    let mut weapon_rolls: Vec<(u32, PestKind, i32, i32)> = Vec::new();
+    let (mut streak, mut streak_tick, tick) = (s.streak, s.streak_tick, s.tick);
+    let mut charge = s.charge;
+    let mut xp = s.xp;
+    let mut best_streak = s.stat_streak;
     s.pests.retain(|p| {
         if p.hp > 0 {
             return true;
         }
-        let dust = bal.kill_dust(p.kind) + bonus;
-        gained += dust;
+        // Серия: каждое убийство в пределах окна продолжает её, каждое пятое даёт ещё пылинку.
+        streak = if streak > 0 && tick.saturating_sub(streak_tick) <= STREAK_WINDOW { streak.saturating_add(1) } else { 1 };
+        streak_tick = tick;
+        best_streak = best_streak.max(streak);
+        xp = xp.saturating_add(XP_PER_KILL);
+        charge = (charge + if p.kind == PestKind::SunBoss { CHARGE_BOSS } else { CHARGE_PER_KILL }).min(CHARGE_MAX);
+        let extra = i32::from(streak % STREAK_BONUS_EVERY == 0);
+        let mut dust = bal.kill_dust(p.kind) + bonus + extra + i32::from(p.variant == VARIANT_BIG);
+        if hard {
+            dust = dust * bal.hard.dust_percent / 100;
+        }
+        fallen.push((p.x, p.y, dust));
+        weapon_rolls.push((p.id, p.kind, p.x, p.y));
+        // Унесённое вором падает рядом отдельной кучкой, без опыта и серии.
+        fallen.push((p.x + 300, p.y, p.loot));
         ev.push(Event::PestDown { id: p.id, pest: p.kind, x: p.x, y: p.y, dust });
+        ev.push(Event::Streak { n: streak });
         false
     });
-    s.dust += gained;
-    s.dust_earned += gained;
+    (s.streak, s.streak_tick) = (streak, streak_tick);
+    s.charge = charge;
+    s.xp = xp;
+    s.stat_streak = best_streak;
+    for (i, (x, y, amount)) in fallen.into_iter().filter(|d| d.2 > 0).enumerate() {
+        // Номер из шага и порядка в нём: номера вредителей (`next_id`) не сдвигаются.
+        let id = (s.tick << 6) + i as u32;
+        s.drops.push(DustPile { id, x, y, amount, left: DROP_LIFE });
+        ev.push(Event::Dropped { id, x, y, amount });
+    }
+    for (id, kind, x, y) in weapon_rolls {
+        weapons::return_loot(s, id, x, y, ev);
+        weapons::roll_drop(s, id, kind, x, y, ev);
+    }
+    while s.drops.len() > DROPS_MAX {
+        let d = s.drops.remove(0);
+        take_drop(s, &d, ev);
+    }
     for f in &mut s.squad {
         if !f.fallen && f.hp <= 0 {
             f.hp = 0;
             f.fallen = true;
             f.shield = 0;
+            s.stat_falls = s.stat_falls.saturating_add(1);
             ev.push(Event::Fell { slot: f.slot });
         }
     }
@@ -2073,14 +3417,46 @@ fn settle(s: &mut State, ev: &mut Vec<Event>) {
     }
     // Работа пала или некому её защищать: волна проиграна.
     if s.work.hp <= 0 || s.squad.iter().all(|f| f.fallen) {
+        collect_all(s, ev);
+        end_boosts(s);
+        s.boost_offer.clear();
+        s.boost_queued = 0;
         s.work.hp = s.work.hp.max(0);
         s.phase = Phase::Lost;
         ev.push(Event::Lost);
         return;
     }
-    if s.spawns.is_empty() && s.pests.is_empty() && !boss::pending(s) {
+    // Хард: волна кончается по таймеру (и после гибели босса, если он в ней есть);
+    // оставшиеся вредители исчезают, пыль за них не даётся.
+    if s.timed() && s.tick >= s.wave_end && !boss::pending(s) && s.boss.is_none() {
+        s.spawns.clear();
+        s.pests.clear();
+    }
+    // Событие, которое ещё не сработало, держит волну открытой (в харде волну держит таймер).
+    let event_waiting = !s.timed() && s.wave_event.is_some_and(|e| e.stage < 2);
+    if s.spawns.is_empty() && s.pests.is_empty() && !boss::pending(s) && !event_waiting && (!s.timed() || s.tick >= s.wave_end) {
+        collect_all(s, ev);
+        end_boosts(s);
+        // Невыбранные усиления не пропадают молча: каждое превращается в пыль.
+        let lapsed = u32::from(!s.boost_offer.is_empty()) + u32::from(s.boost_queued);
+        s.boost_offer.clear();
+        s.boost_queued = 0;
+        if lapsed > 0 {
+            let dust = lapsed as i32 * BOOST_LAPSE_DUST;
+            s.dust += dust;
+            s.dust_earned += dust;
+            ev.push(Event::BoostLapsed { count: lapsed as u8, dust });
+        }
         let cleared = s.wave;
-        let dust = s.balance.wave_dust(cleared);
+        // Оценка: три условия, по звезде за каждое.
+        let flags = [s.work.hp >= s.stat_start_hp, s.stat_streak >= RATING_STREAK, s.stat_falls == 0];
+        let stars = flags.iter().filter(|f| **f).count() as u8;
+        s.ratings.push(stars);
+        ev.push(Event::WaveRated { wave: cleared, stars, flags });
+        let mut dust = s.balance.wave_dust(cleared);
+        if s.timed() {
+            dust = dust * s.balance.hard.dust_percent / 100;
+        }
         s.dust += dust;
         s.dust_earned += dust;
         s.shots.clear();
@@ -2097,16 +3473,12 @@ fn settle(s: &mut State, ev: &mut Vec<Event>) {
                 f.retaken = false;
             }
             s.more_used = 0;
-            if s.squad.iter().any(|f| f.card.is_v3()) {
-                let every = s.balance.upgrades.free_every.clamp(1, 255) as u8;
-                if (cleared + 1) % every == 0 {
-                    s.free_points = s.free_points.saturating_add(1);
-                }
-                for i in 0..s.squad.len() {
-                    if s.squad[i].card.is_v3() {
-                        roll_menu(s, i, &[]);
-                    }
-                }
+            let every = s.balance.upgrades.free_every.clamp(1, 255) as u8;
+            if (cleared + 1) % every == 0 {
+                s.free_points = s.free_points.saturating_add(1);
+            }
+            for i in 0..s.squad.len() {
+                roll_menu(s, i, &[]);
             }
             let l = &s.balance.lands;
             let more = l.picks_per_wave + l.picks_boss_bonus * i32::from(boss_wave(s, cleared)) + i32::from(s.mods.extra_lands);
@@ -2121,11 +3493,9 @@ fn settle(s: &mut State, ev: &mut Vec<Event>) {
 /// Починка — если работа ранена, «быстрее» — пока не дошло до предела; вылечить
 /// — если кто-то ранен; земля — пока не набран предел.
 fn reward_pool(s: &State) -> Vec<Reward> {
-    let v2 = s.squad.iter().any(|f| f.card.is_v2());
-    let extra: &[Reward] = if v2 { &REWARDS_V2 } else { &[] };
     REWARDS
         .into_iter()
-        .chain(extra.iter().copied())
+        .chain(REWARDS_MORE)
         .filter(|r| !s.banned_rewards.contains(r))
         .filter(|r| match r {
             Reward::Repair => s.work.hp < s.work.max_hp || s.work.fire > 0,
@@ -2173,21 +3543,10 @@ fn item_open(s: &State, item: Item) -> bool {
     !item.locked() || s.unlocked_items.contains(&item)
 }
 
-/// Дописать в прочитанное состояние то, чего не было у партий, сохранённых
-/// раньше: дерево карты (черновик). Правила партии не меняет.
-pub fn fill_trees(mut s: State) -> State {
-    for f in &mut s.squad {
-        if f.card.tree.is_none() {
-            f.card.tree = Some(f.card.tree());
-        }
-    }
-    s
-}
-
 /// Можно ли сейчас поставить землю на клетку: тот же ответ, что даст
 /// [`Command::Place`] (без проверки пыли и открытости вида).
 pub fn can_place(s: &State, cx: i32, cy: i32) -> bool {
-    s.land_picks > 0 && ground::can_place(&s.lands, cx, cy, s.balance.lands.lands_max)
+    s.land_picks > 0 && ground::can_place(s.room, &s.lands, cx, cy, s.balance.lands.lands_max)
 }
 
 pub fn land_open(s: &State, land: LandKind) -> bool {
@@ -2232,26 +3591,22 @@ pub enum Command {
     Repair,
     /// Поставить другую карту на место помощника.
     Replace { slot: u8, card: Member },
-    /// Взять следующую ступень ветки дерева.
-    Upgrade { slot: u8, branch: u8 },
-    /// Потратить очко на общее усиление карты (+3 % здоровья и удара).
-    Boost { slot: u8 },
-    /// Четвёртая ступень ветки у карты с деревом версии 2: взять финал `pick`
-    /// (0 или 1 из двух).
-    Finish { slot: u8, branch: u8, pick: u8 },
-    /// Вернуть последнюю взятую ступень ветки: очко возвращается, цена растёт.
+    /// Вернуть последнее взятое улучшение: очко возвращается, цена растёт.
     /// Раз на карту в паузе между волнами.
-    Retake { slot: u8, branch: u8 },
+    Retake { slot: u8 },
     /// Поставить землю на клетку.
     Place { land: LandKind, cx: u8, cy: u8 },
-    /// Взять улучшение из предложения карты (версия 3).
+    /// Взять улучшение из предложения карты.
     Pick { slot: u8, index: u8 },
-    /// Очко карты на любое открытое улучшение (версия 3, пока `upgrades.pickAny` не ноль).
+    /// Очко карты на любое открытое улучшение (пока `upgrades.pickAny` не ноль).
     Take { slot: u8, up: upgrades::Up },
     /// Свободное очко отряда на любое открытое улучшение карты.
     Free { slot: u8, up: upgrades::Up },
     /// Заново подобрать улучшения карты за пыль (цена как у «Других вариантов»).
     MoreUpgrades { slot: u8 },
+    /// Убрать показанное улучшение из предложений карты до конца партии; место
+    /// занимает другое. Считается в тот же предел, что «Убрать вариант».
+    RemoveUpgrade { slot: u8, index: u8 },
     /// Заново подобрать награды или предметы «Магазина» за пыль. Каждое
     /// следующее нажатие в паузе дороже.
     MoreOptions { of: OfferKind },
@@ -2260,6 +3615,18 @@ pub enum Command {
     Remove { of: OfferKind, index: u8 },
     /// Продать купленный предмет (номер в `bought`) за часть цены.
     Sell { index: u8 },
+    /// Купить оружие картой `slot` (`weapons::buy`).
+    /// `replace` — номер найденного оружия в слотах, которое продаётся ради этой покупки (слотов нет или то же оружие уже найдено).
+    BuyWeapon {
+        kind: weapons::WeaponKind,
+        slot: u8,
+        #[serde(default)]
+        replace: Option<u8>,
+    },
+    /// Продать купленное оружие картой `slot` под номером `index` в её слотах.
+    SellWeapon { slot: u8, index: u8 },
+    /// Выбросить найденное оружие между волнами: слот свободен, пыль не возвращается.
+    DiscardWeapon { slot: u8, index: u8 },
 }
 
 /// Почему команда не прошла: слово для страницы и сервера.
@@ -2283,7 +3650,7 @@ fn pay(s: &mut State, price: i32) -> Result<(), Refusal> {
 pub fn level_up(s: &mut State, slot: u8, level: u8) {
     let (m, q, b) = (s.mods.clone(), s.quick, s.balance.clone());
     if let Some(f) = s.squad.get_mut(slot as usize) {
-        let level = level.clamp(1, tree::LEVEL_MAX);
+        let level = level.clamp(1, level::LEVEL_MAX);
         if level > f.card.level {
             f.card.level = level;
             refit(f, &m, q, &b);
@@ -2355,9 +3722,6 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
         Command::Pick { slot, index } => {
             let (m, q, bal) = (s.mods.clone(), s.quick, s.balance.clone());
             let Some(f) = s.squad.get_mut(*slot as usize) else { return Err("noSuchCard") };
-            if !f.card.is_v3() {
-                return Err("noUpgrades");
-            }
             if f.points == 0 {
                 return Err("noPoints");
             }
@@ -2379,9 +3743,6 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
                 return Err("pickFromOffer");
             }
             let Some(f) = s.squad.get(*slot as usize) else { return Err("noSuchCard") };
-            if !f.card.is_v3() {
-                return Err("noUpgrades");
-            }
             if f.points == 0 {
                 return Err("noPoints");
             }
@@ -2453,8 +3814,29 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
             s.more_used = s.more_used.saturating_add(1);
             vec![Event::MoreOptions { of: *of, price }]
         }
+        Command::RemoveUpgrade { slot, index } => {
+            if banned_total(&s) as i32 >= s.balance.effects.remove_max {
+                return Err("removeMax");
+            }
+            let Some(f) = s.squad.get(*slot as usize) else { return Err("noSuchCard") };
+            let Some(&gone) = f.menu.get(*index as usize) else { return Err("noSuchUpgrade") };
+            let slot_i = *slot as usize;
+            s.squad[slot_i].banned.push(gone);
+            s.squad[slot_i].menu.remove(*index as usize);
+            // Одно новое на место убранного: не показанное и не убранное.
+            let shown = s.squad[slot_i].menu.clone();
+            let banned = s.squad[slot_i].banned.clone();
+            let pool: Vec<upgrades::Up> = upgrades_open(&s, slot_i).into_iter().filter(|u| !shown.contains(u) && !banned.contains(u)).collect();
+            if !pool.is_empty() {
+                let mut seed = offer_rng(&mut s);
+                let i = (rng::next(&mut seed) % pool.len() as u64) as usize;
+                s.offer_seed = seed;
+                s.squad[slot_i].menu.push(pool[i]);
+            }
+            vec![Event::RemovedUpgrade { slot: *slot, up: gone }]
+        }
         Command::Remove { of, index } => {
-            let banned = s.banned_rewards.len() + s.banned_items.len();
+            let banned = banned_total(&s);
             if banned as i32 >= s.balance.effects.remove_max {
                 return Err("removeMax");
             }
@@ -2497,6 +3879,9 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
             refit_all(&mut s);
             vec![Event::Sold { item, refund }]
         }
+        Command::BuyWeapon { kind, slot, replace } => weapons::buy(&mut s, *kind, *slot, *replace)?,
+        Command::DiscardWeapon { slot, index } => weapons::discard(&mut s, *slot, *index)?,
+        Command::SellWeapon { slot, index } => weapons::sell(&mut s, *slot, *index)?,
         Command::Heal => {
             if s.squad.iter().all(|f| !f.fallen && f.hp >= f.max_hp) {
                 return Err("nobodyHurt");
@@ -2529,100 +3914,28 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
             pay(&mut s, price)?;
             let bal = s.balance.clone();
             let mut c = card.clone();
-            c.level = c.level.clamp(1, tree::LEVEL_MAX);
-            let (points, boosts) = (s.squad[*slot as usize].points, s.squad[*slot as usize].boosts);
-            let mut f = fighter(*slot, c, &s.mods, s.quick, &bal);
+            c.level = c.level.clamp(1, level::LEVEL_MAX);
+            let points = s.squad[*slot as usize].points;
+            let mut f = fighter(s.room, *slot, c, &s.mods, s.quick, &bal);
             f.points = points;
-            f.boosts = boosts;
+            // Убранные улучшения остаются убранными: иначе замена помощника обнуляла бы предел
+            // «Убрать вариант» (не больше `remove_max` за партию) и убранное возвращалось бы.
+            f.banned = s.squad[*slot as usize].banned.clone();
+            // Оружие остаётся у места: помощник ушёл, а слоты и купленное — нет.
+            f.weapons = std::mem::take(&mut s.squad[*slot as usize].weapons);
             refit(&mut f, &s.mods, s.quick, &bal);
             s.squad[*slot as usize] = f;
+            weapons::fit_slots(&mut s, *slot);
+            if !s.squad[*slot as usize].banned.is_empty() && !s.squad[*slot as usize].menu.is_empty() {
+                roll_menu(&mut s, *slot as usize, &[]);
+            }
             vec![Event::Replaced { slot: *slot, price }]
         }
-        Command::Upgrade { slot, branch } => {
-            let (m, q, bal) = (s.mods.clone(), s.quick, s.balance.clone());
-            let Some(f) = s.squad.get_mut(*slot as usize) else { return Err("noSuchCard") };
-            let b = *branch as usize;
-            if b >= tree::BRANCHES {
-                return Err("noSuchBranch");
-            }
-            if f.points == 0 {
-                return Err("noPoints");
-            }
-            if f.taken[b] >= bal.opened_for(f.card.level, f.card.is_v2()) {
-                return Err("stepClosed");
-            }
-            if f.card.is_v2() && f.taken[b] as usize == tree::STEPS - 1 {
-                // Финал выбирают из двух: для этого своя команда.
-                return Err("chooseFinish");
-            }
-            let upgrade = f.card.tree()[b][f.taken[b] as usize];
-            f.taken[b] += 1;
-            f.points -= 1;
-            refit(f, &m, q, &bal);
-            vec![Event::Upgraded { slot: *slot, branch: *branch, upgrade }]
-        }
-        Command::Finish { slot, branch, pick } => {
-            let (m, q, bal) = (s.mods.clone(), s.quick, s.balance.clone());
-            let Some(f) = s.squad.get_mut(*slot as usize) else { return Err("noSuchCard") };
-            let b = *branch as usize;
-            if b >= tree::BRANCHES {
-                return Err("noSuchBranch");
-            }
-            let Some(fin) = f.card.finishes else { return Err("noFinish") };
-            if *pick > 1 {
-                return Err("noSuchFinish");
-            }
-            if f.taken[b] as usize != tree::STEPS - 1 {
-                return Err("stepNotNext");
-            }
-            if f.points == 0 {
-                return Err("noPoints");
-            }
-            if f.taken[b] >= bal.opened_for(f.card.level, true) {
-                return Err("stepClosed");
-            }
-            let upgrade = fin[b][*pick as usize];
-            f.taken[b] += 1;
-            f.finish[b] = *pick + 1;
-            f.points -= 1;
-            refit(f, &m, q, &bal);
-            vec![Event::Finished { slot: *slot, branch: *branch, upgrade }]
-        }
-        Command::Retake { slot, branch } => {
+        Command::Retake { slot } => {
             let (m, q, bal) = (s.mods.clone(), s.quick, s.balance.clone());
             let price = bal.effects.retake_price + bal.effects.retake_step * i32::from(s.retakes);
-            let Some(f) = s.squad.get_mut(*slot as usize) else { return Err("noSuchCard") };
-            if f.card.is_v3() {
-                // Версия 3: снимается последнее взятое улучшение, ветки нет.
-                if f.ups.is_empty() {
-                    return Err("nothingToTake");
-                }
-                if f.retaken {
-                    return Err("retakenAlready");
-                }
-                if s.dust < price {
-                    return Err("noDust");
-                }
-                s.dust -= price;
-                let f = &mut s.squad[*slot as usize];
-                let gone = f.ups.pop();
-                f.points = f.points.saturating_add(1);
-                f.retaken = true;
-                refit(f, &m, q, &bal);
-                if let Some(up) = gone {
-                    work_up(&mut s, up, -1);
-                }
-                s.retakes = s.retakes.saturating_add(1);
-                if s.squad[*slot as usize].menu.is_empty() {
-                    roll_menu(&mut s, *slot as usize, &[]);
-                }
-                return Ok((s, vec![Event::Retaken { slot: *slot, branch: 0, price }]));
-            }
-            let b = *branch as usize;
-            if b >= tree::BRANCHES {
-                return Err("noSuchBranch");
-            }
-            if f.taken[b] == 0 {
+            let Some(f) = s.squad.get(*slot as usize) else { return Err("noSuchCard") };
+            if f.ups.is_empty() {
                 return Err("nothingToTake");
             }
             if f.retaken {
@@ -2633,29 +3946,18 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
             }
             s.dust -= price;
             let f = &mut s.squad[*slot as usize];
-            f.taken[b] -= 1;
-            if f.taken[b] as usize == tree::STEPS - 1 {
-                f.finish[b] = 0;
-            }
+            let gone = f.ups.pop();
             f.points = f.points.saturating_add(1);
             f.retaken = true;
             refit(f, &m, q, &bal);
+            if let Some(up) = gone {
+                work_up(&mut s, up, -1);
+            }
             s.retakes = s.retakes.saturating_add(1);
-            vec![Event::Retaken { slot: *slot, branch: *branch, price }]
-        }
-        Command::Boost { slot } => {
-            let (m, q, bal) = (s.mods.clone(), s.quick, s.balance.clone());
-            let Some(f) = s.squad.get_mut(*slot as usize) else { return Err("noSuchCard") };
-            if f.points == 0 {
-                return Err("noPoints");
+            if s.squad[*slot as usize].menu.is_empty() {
+                roll_menu(&mut s, *slot as usize, &[]);
             }
-            if i32::from(f.boosts) >= bal.rewards.boost_max {
-                return Err("boostMax");
-            }
-            f.boosts += 1;
-            f.points -= 1;
-            refit(f, &m, q, &bal);
-            vec![Event::Boosted { slot: *slot }]
+            vec![Event::Retaken { slot: *slot, price }]
         }
         Command::Place { land, cx, cy } => {
             if s.land_picks == 0 {
@@ -2664,7 +3966,7 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
             if !land_open(&s, *land) {
                 return Err("landClosed");
             }
-            if !ground::can_place(&s.lands, i32::from(*cx), i32::from(*cy), s.balance.lands.lands_max) {
+            if !ground::can_place(s.room, &s.lands, i32::from(*cx), i32::from(*cy), s.balance.lands.lands_max) {
                 return Err("cellTaken");
             }
             let id = s.next_id;
@@ -2792,36 +4094,14 @@ mod tests {
     }
 }
 
-/// Пересчитать то, что отряд даёт сам себе: бонусы за состав и ступень «Против
-/// опасных работе». Вызывается в конце каждой команды между волнами и после
-/// нового уровня. Числа карт пересчитываются, только если что-то изменилось.
-/// Работает у отряда с картой версии 2; прежние партии не трогает.
+/// Пересчитать то, что отряд даёт сам себе: бонусы за состав. Вызывается в конце
+/// каждой команды между волнами и после нового уровня. Числа карт
+/// пересчитываются, только если что-то изменилось.
 pub fn sync_team(s: &mut State) {
-    if !s.squad.iter().any(|f| f.card.is_v2()) {
-        return;
-    }
     let cards: Vec<&card::CardStats> = s.squad.iter().map(|f| &f.card.stats).collect();
     let bonuses = team::active(&cards);
     let teams: Vec<team::Team> = (0..s.squad.len() as u8).map(|i| team::team_of(i, &bonuses, &s.balance)).collect();
-    let taken_vs = s
-        .squad
-        .iter()
-        .map(|f| {
-            let t = f.card.tree();
-            (0..tree::BRANCHES)
-                .flat_map(|b| t[b].iter().take(f.taken[b].min(tree::STEPS as u8) as usize).filter(|u| **u == Upgrade::Vs))
-                .count() as i32
-        })
-        .sum::<i32>();
-    let danger = taken_vs * s.balance.effects.vs_danger_percent;
-    let mask = ALL_PESTS
-        .iter()
-        .filter(|&&k| team::dangerous(k, s.work.material, &s.balance))
-        .fold(0u16, |m, k| m | k.bit());
-    let same = s.bonuses == bonuses
-        && s.squad.iter().zip(&teams).all(|(f, t)| f.team == *t)
-        && s.mods.danger == danger
-        && s.mods.danger_mask == mask;
+    let same = s.bonuses == bonuses && s.squad.iter().zip(&teams).all(|(f, t)| f.team == *t);
     if same {
         return;
     }
@@ -2829,32 +4109,26 @@ pub fn sync_team(s: &mut State) {
     for (f, t) in s.squad.iter_mut().zip(teams) {
         f.team = t;
     }
-    s.mods.danger = danger;
-    s.mods.danger_mask = if danger > 0 { mask } else { 0 };
     refit_all(s);
 }
 
-const ALL_PESTS: [PestKind; 7] = [
-    PestKind::Mouse,
-    PestKind::Moth,
-    PestKind::Damp,
-    PestKind::Sunbeam,
-    PestKind::Cat,
-    PestKind::SunBoss,
-    PestKind::FireBeam,
-];
-
-/// Улучшения, которые карта `slot` может взять сейчас (версия 3).
+/// Улучшения, которые карта `slot` может взять сейчас.
 pub fn upgrades_open(s: &State, slot: usize) -> Vec<upgrades::Up> {
     let Some(f) = s.squad.get(slot) else { return Vec::new() };
     let u = &s.balance.upgrades;
     upgrades::available(&f.actions, f.card.level, &f.ups, u.combo_need.clamp(1, 255) as u8, u.rank_max.clamp(1, 255) as u8, u.chain_order > 0)
 }
 
+/// Сколько вариантов уже убрано за партию: награды, предметы «Магазина» и улучшения.
+pub fn banned_total(s: &State) -> usize {
+    s.banned_rewards.len() + s.banned_items.len() + s.squad.iter().map(|f| f.banned.len()).sum::<usize>()
+}
+
 /// Подобрать карте `slot` улучшения на выбор. Зерно — отдельное зерно
 /// предложений, чтобы не сдвигать случай внутри волны.
 fn roll_menu(s: &mut State, slot: usize, avoid: &[upgrades::Up]) {
-    let open = upgrades_open(s, slot);
+    let banned = s.squad[slot].banned.clone();
+    let open: Vec<upgrades::Up> = upgrades_open(s, slot).into_iter().filter(|u| !banned.contains(u)).collect();
     let mut seed = offer_rng(s);
     let size = s.balance.upgrades.menu_size.clamp(1, 8) as usize;
     let menu = upgrades::menu(&open, &s.squad[slot].ups, avoid, size, &mut seed);
@@ -2862,7 +4136,7 @@ fn roll_menu(s: &mut State, slot: usize, avoid: &[upgrades::Up]) {
     s.squad[slot].menu = menu;
 }
 
-/// Улучшения «Здоровье работы» и «Броня работы» (версия 3): меняют работу.
+/// Улучшения «Здоровье работы» и «Броня работы»: меняют работу.
 /// `dir` — 1 при взятии, −1 при снятии: те же числа, поэтому ничего не накапливается.
 fn work_up(s: &mut State, up: upgrades::Up, dir: i32) {
     let g = s.balance.upgrades.clone();

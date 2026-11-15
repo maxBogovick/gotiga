@@ -21,6 +21,11 @@ fn bad(word: &str) -> AppError {
 }
 
 /// Побитые вредители партии по виду: имя вида (как в записи) и число.
+/// Звёзды за партию: сумма оценок всех пройденных волн.
+fn stars_total(s: &State) -> i16 {
+    s.ratings.iter().map(|r| i16::from(*r)).sum()
+}
+
 fn killed_by_kind(s: &State) -> Vec<(String, i32)> {
     s.stats
         .killed
@@ -34,7 +39,6 @@ fn killed_by_kind(s: &State) -> Vec<(String, i32)> {
 
 fn read_state(run: &DefenceRun) -> Result<State> {
     serde_json::from_str(&run.state)
-        .map(defence_core::fill_trees)
         .map_err(|_| AppError::Internal("Defence state will not read".into()))
 }
 
@@ -64,7 +68,11 @@ impl AppService {
                 "enabled": s.enabled,
                 "dailyDustCap": s.daily_dust_cap,
                 "guestWaves": s.guest_waves,
+                "cameraZoom": s.camera_zoom,
+                "shakePercent": s.shake_percent,
                 "guestCards": s.guest_cards,
+                "protocol": s.protocol,
+                "hardOpen": s.hard_open,
             })
         };
         if basic(&before) != basic(&clean) {
@@ -75,6 +83,17 @@ impl AppService {
         }
         if before.images != clean.images {
             self.log_defence_change("pictures", "", &before.images, &clean.images).await?;
+        }
+        if before.fx_presets != clean.fx_presets || before.card_fx != clean.card_fx || before.race_fx != clean.race_fx {
+            let pair = |s: &crate::defence::DefenceSettings| serde_json::json!({ "presets": s.fx_presets, "cards": s.card_fx, "races": s.race_fx });
+            self.log_defence_change("effects", "", &pair(&before), &pair(&clean)).await?;
+        }
+        if before.shot_builds != clean.shot_builds || before.card_shot != clean.card_shot {
+            let pair = |s: &crate::defence::DefenceSettings| serde_json::json!({ "builds": s.shot_builds, "cards": s.card_shot });
+            self.log_defence_change("shots", "", &pair(&before), &pair(&clean)).await?;
+        }
+        if before.card_weapon_slots != clean.card_weapon_slots {
+            self.log_defence_change("weapons", "", &before.card_weapon_slots, &clean.card_weapon_slots).await?;
         }
         Ok(clean)
     }
@@ -213,16 +232,6 @@ impl AppService {
         Ok(self.balance_presets(self.repo.list_defence_balance_presets().await?))
     }
 
-    async fn defence_trees(&self) -> Result<std::collections::HashMap<Uuid, defence_core::tree::Tree>> {
-        Ok(self
-            .repo
-            .list_defence_trees()
-            .await?
-            .into_iter()
-            .filter_map(|(id, raw)| serde_json::from_str(&raw).ok().map(|t| (id, t)))
-            .collect())
-    }
-
     async fn defence_xp(&self, user_id: Uuid) -> Result<std::collections::HashMap<Uuid, u32>> {
         Ok(self.repo.defence_levels(user_id).await?.into_iter().map(|(id, xp)| (id, xp.max(0) as u32)).collect())
     }
@@ -313,11 +322,24 @@ impl AppService {
                     material: w.material.clone(),
                     won: wins.contains(&(w.figurine_id, false)),
                     won_hard: wins.contains(&(w.figurine_id, true)),
-                    best_endless: bests.iter().find(|(f, _)| *f == w.figurine_id).map(|(_, n)| i32::from(*n)),
+                    best_endless: bests.iter().find(|b| b.0 == w.figurine_id).map(|b| i32::from(b.1)).filter(|n| *n > 0),
+                    best_stars: bests.iter().find(|b| b.0 == w.figurine_id).map(|b| i32::from(b.2)).filter(|s| *s > 0),
+                    best_hard_stars: bests.iter().find(|b| b.0 == w.figurine_id).map(|b| i32::from(b.3)).filter(|s| *s > 0),
+                    best_hard_waves: bests.iter().find(|b| b.0 == w.figurine_id).map(|b| i32::from(b.4)).filter(|s| *s > 0),
                 })
                 .collect()
         } else {
             Vec::new()
+        };
+        let weapon_stats: Vec<crate::defence::WeaponStatDto> = match user_id {
+            Some(id) if !guest => self
+                .repo
+                .defence_weapon_stats(id)
+                .await?
+                .into_iter()
+                .map(|(kind, damage, kills, fired, taken, games, best_damage, best_kills)| crate::defence::WeaponStatDto { kind, damage, kills, fired, taken, games, best_damage, best_kills })
+                .collect(),
+            _ => Vec::new(),
         };
         let bestiary = match user_id {
             Some(id) if !guest => self.repo.defence_bestiary(id).await?,
@@ -334,13 +356,13 @@ impl AppService {
                     .iter()
                     .map(|card_id| {
                         let xp = xp.get(card_id).copied().unwrap_or(0);
-                        let level = defence_core::tree::level_for(xp);
+                        let level = defence_core::level::level_for(xp);
                         DefenceCardLevel {
                             card_id: *card_id,
                             xp,
                             level,
-                            next_xp: (level < defence_core::tree::LEVEL_MAX)
-                                .then(|| defence_core::tree::xp_for(level + 1)),
+                            next_xp: (level < defence_core::level::LEVEL_MAX)
+                                .then(|| defence_core::level::xp_for(level + 1)),
                         }
                     })
                     .collect();
@@ -364,20 +386,40 @@ impl AppService {
             }
             None => (Vec::new(), Vec::new(), Vec::new(), None, 0),
         };
+        let last_choice = match user_id {
+            Some(id) if !guest => self.repo.defence_last_choice(id).await.ok().flatten(),
+            _ => None,
+        };
         Ok(DefenceHomeDto {
             enabled: settings.enabled,
             works,
             guest,
             guest_waves: settings.guest_waves,
+            hard_open: settings.hard_open,
+            camera_zoom: settings.camera_zoom,
+            shake_percent: settings.shake_percent,
             guest_cards: Self::guest_cards(&settings, &shelf).iter().map(|c| c.slug.clone()).collect(),
             own_cards,
             levels,
             unlocked,
             current,
             images: settings.images.clone(),
+            // Игроку нужны только назначенные пресеты: остальные остаются в черновиках автора.
+            fx_presets: settings
+                .fx_presets
+                .iter()
+                .filter(|p| settings.card_fx.values().chain(settings.race_fx.values()).any(|id| *id == p.id))
+                .cloned()
+                .collect(),
+            card_fx: settings.card_fx.clone(),
+            race_fx: settings.race_fx.clone(),
+            shot_builds: settings.shot_builds.iter().filter(|b| settings.card_shot.values().any(|id| *id == b.id)).cloned().collect(),
+            card_shot: settings.card_shot.clone(),
             daily_dust_cap: settings.daily_dust_cap,
             dust_room,
             bestiary,
+            weapon_stats,
+            last_choice,
         })
     }
 
@@ -401,8 +443,6 @@ impl AppService {
         let material = read_material(&work.material).ok_or_else(|| bad("badWork"))?;
         let guest = self.repo.user_is_guest(user_id).await?;
         let shelf = self.defence_shelf().await?;
-        let trees = self.defence_trees().await?;
-        let tree_of = |c: &BattleCardDto| c.id.parse().ok().and_then(|id: Uuid| trees.get(&id).copied());
 
         let size = req.squad_size.map_or(SQUAD, usize::from);
         if !(1..=SQUAD).contains(&size) {
@@ -445,7 +485,9 @@ impl AppService {
         {
             return Err(bad(if req.endless { "endlessClosed" } else { "conditionClosed" }));
         }
-        if req.hard && (guest || !self.repo.defence_wins(user_id).await?.contains(&(work.figurine_id, false))) {
+        if req.hard
+            && (guest || (!settings.hard_open && !self.repo.defence_wins(user_id).await?.contains(&(work.figurine_id, false))))
+        {
             return Err(bad("hardClosed"));
         }
 
@@ -453,7 +495,7 @@ impl AppService {
             .iter()
             .map(|(id, c)| {
                 let xp = id.and_then(|id| xp.get(&id).copied()).unwrap_or(0);
-                member(c, xp, tree_of(c), settings.tree_v2, settings.tree_v3)
+                member(c, xp, &settings)
             })
             .collect();
         let seed = Uuid::new_v4().as_u128() as u64;
@@ -467,6 +509,8 @@ impl AppService {
             endless: req.endless && !guest,
             condition: req.condition.filter(|_| !guest),
             wave_limit: guest.then_some(settings.guest_waves),
+            trace: settings.protocol,
+            room_percent: settings.camera_zoom,
             unlocked_items: unlocked
                 .iter()
                 .filter_map(|u| match u {
@@ -481,13 +525,29 @@ impl AppService {
                     _ => None,
                 })
                 .collect(),
+            unlocked_weapons: unlocked
+                .iter()
+                .filter_map(|u| match u {
+                    Unlock::Weapon(w) => Some(*w),
+                    _ => None,
+                })
+                .collect(),
         };
         let state = defence_core::new_game(&setup);
+        if !guest {
+            // Прошлый выбор для мастера: запись не должна ломать начало партии.
+            let condition = req.condition.and_then(|c| serde_json::to_value(c).ok()).and_then(|v| v.as_str().map(String::from));
+            let own: Vec<Uuid> = picked.iter().filter_map(|(id, _)| *id).collect();
+            let _ = self
+                .repo
+                .save_defence_last_choice(user_id, work.figurine_id, req.hard, req.endless, condition.as_deref(), size as u8, &own)
+                .await;
+        }
         let ids: Vec<SquadSlot> = picked
             .iter()
             .map(|(id, c)| SquadSlot { card_id: id.or_else(|| c.id.parse().ok()), loaned: id.is_none() })
             .collect();
-        let run = match self
+        let (run, fresh) = match self
             .repo
             .insert_defence_run(
                 user_id,
@@ -500,13 +560,18 @@ impl AppService {
             )
             .await?
         {
-            Some(run) => run,
-            None => self
-                .repo
-                .find_active_defence_run(user_id)
-                .await?
-                .ok_or_else(|| AppError::Internal("Defence run will not start".into()))?,
+            Some(run) => (run, true),
+            None => (
+                self.repo
+                    .find_active_defence_run(user_id)
+                    .await?
+                    .ok_or_else(|| AppError::Internal("Defence run will not start".into()))?,
+                false,
+            ),
         };
+        if fresh && state.trace {
+            self.protocol_start(&run, &state).await;
+        }
         Self::log_domain_event("defence_run_started", "defence_run", run.id, "ok");
         self.defence_run_dto(&run, Some(&shelf)).await
     }
@@ -527,7 +592,7 @@ impl AppService {
         let before: Vec<u8> = state.squad.iter().map(|f| f.card.level).collect();
         for (slot, s) in read_squad(&run.squad).iter().enumerate() {
             let Some(id) = s.own() else { continue };
-            let level = defence_core::tree::level_for(xp.get(&id).copied().unwrap_or(0));
+            let level = defence_core::level::level_for(xp.get(&id).copied().unwrap_or(0));
             defence_core::level_up(&mut state, slot as u8, level);
         }
         if state.squad.iter().map(|f| f.card.level).eq(before) {
@@ -564,22 +629,26 @@ impl AppService {
                 }
                 let card = shelf.iter().find(|c| c.id.parse().ok() == Some(r.card_id)).ok_or_else(|| bad("badSquad"))?;
                 let xp = self.defence_xp(user_id).await?.get(&r.card_id).copied().unwrap_or(0);
-                let tree = self.defence_trees().await?.get(&r.card_id).copied();
                 if let Some(slot) = squad.get_mut(r.slot as usize).filter(|_| r.slot > 0) {
                     *slot = SquadSlot { card_id: Some(r.card_id), loaned: false };
                 }
-                defence_core::Command::Replace { slot: r.slot, card: member(card, xp, tree, state.squad.first().is_some_and(|f| f.card.is_v2()), state.squad.first().is_some_and(|f| f.card.is_v3())) }
+                let settings = self.get_defence_settings().await?;
+                defence_core::Command::Replace { slot: r.slot, card: member(card, xp, &settings) }
             }
             (Some(defence_core::Command::Replace { .. }), None) => return Err(bad("badCommand")),
             (Some(c), None) => c,
             (None, None) => return Err(bad("badCommand")),
         };
-        let (next, _) = defence_core::command(state, &cmd).map_err(bad)?;
+        let before = state.trace.then(|| state.clone());
+        let (next, events) = defence_core::command(state, &cmd).map_err(bad)?;
         let saved = self
             .repo
             .save_defence_between(&run, &write_json(&next)?, &write_json(&squad)?)
             .await?
             .ok_or_else(|| bad("stale"))?;
+        if let Some(before) = before {
+            self.protocol_command(run.id, &before, &cmd, &next, &events).await;
+        }
         self.defence_run_dto(&saved, Some(&shelf)).await
     }
 
@@ -603,10 +672,15 @@ impl AppService {
         // Переигровка — до 4 минут шагов с десятками вредителей: на отдельном
         // потоке, чтобы не держать поток, который обслуживает запросы.
         let (start, log) = (before.clone(), req.log.clone());
-        let (mut after, events) = tokio::task::spawn_blocking(move || defence_core::replay::play_wave(start, &log))
-            .await
-            .map_err(|e| AppError::Internal(e.to_string()))?
-            .map_err(bad)?;
+        let trace = before.trace;
+        let (mut after, events, recorder) = tokio::task::spawn_blocking(move || {
+            let mut recorder = trace.then(defence_core::protocol::Recorder::new);
+            let played = defence_core::replay::play_wave_with(start, &log, recorder.as_mut());
+            played.map(|(state, events)| (state, events, recorder))
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .map_err(bad)?;
         let won_wave = events.iter().any(|e| matches!(e, defence_core::Event::WaveCleared { .. }));
         let status = match after.phase {
             Phase::Won => STATUS_WON,
@@ -629,7 +703,9 @@ impl AppService {
         let settings = self.get_defence_settings().await?;
         let own: Vec<Uuid> = squad.iter().filter_map(SquadSlot::own).collect();
         let xp_before = if run.guest { Default::default() } else { self.defence_xp(user_id).await? };
-        let gain = if won_wave && !run.guest { defence_core::tree::wave_xp(wave) as i32 } else { 0 };
+        // Хард даёт больше опыта: `hard.xpPercent` из чисел, с которыми партия началась.
+        let xp_percent = if run.hard { after.balance.hard.xp_percent.max(0) as u32 } else { 100 };
+        let gain = if won_wave && !run.guest { (defence_core::level::wave_xp(wave) * xp_percent / 100) as i32 } else { 0 };
         let xp: Vec<(Uuid, i32)> = if gain > 0 { own.iter().map(|id| (*id, gain)).collect() } else { Vec::new() };
         let level_ups: Vec<(u8, u8)> = squad
             .iter()
@@ -638,7 +714,7 @@ impl AppService {
                 let id = s.own()?;
                 let old = xp_before.get(&id).copied().unwrap_or(0);
                 let (was, now) =
-                    (defence_core::tree::level_for(old), defence_core::tree::level_for(old + gain.max(0) as u32));
+                    (defence_core::level::level_for(old), defence_core::level::level_for(old + gain.max(0) as u32));
                 (now > was && gain > 0).then_some((slot as u8, now))
             })
             .collect();
@@ -656,7 +732,7 @@ impl AppService {
             for (slot, s) in squad.iter().enumerate() {
                 let Some(id) = s.own() else { continue };
                 let total = xp_before.get(&id).copied().unwrap_or(0) + gain.max(0) as u32;
-                defence_core::level_up(&mut after, slot as u8, defence_core::tree::level_for(total));
+                defence_core::level_up(&mut after, slot as u8, defence_core::level::level_for(total));
             }
         }
         let state_text = write_json(&after)?;
@@ -679,9 +755,21 @@ impl AppService {
                 win: (status == STATUS_WON && !run.guest && !after.endless).then(|| (run.figurine_id, run.hard, unlock.map(|u| u.row()))),
                 kills: &kills,
                 best: (finished && !run.guest && after.endless).then_some((run.figurine_id, i16::from(after.wave))),
+                stars: (finished && !run.guest && !after.endless && !run.hard).then(|| (run.figurine_id, stars_total(&after))),
+                hard_best: (finished && !run.guest && !after.endless && run.hard)
+                    .then(|| (run.figurine_id, stars_total(&after), i16::from(after.wave.min(after.waves)))),
             })
             .await?
             .ok_or_else(|| bad("stale"))?;
+        if finished && !run.guest {
+            self.note_weapon_stats(run.user_id, &after).await;
+        }
+        if let Some(recorder) = recorder {
+            self.protocol_wave(run.id, recorder, wave, req.page.clone(), req.browser.work_hp, after.work.hp, mismatch).await;
+            if finished {
+                self.protocol_finish(run.id);
+            }
+        }
         if finished {
             Self::log_domain_event("defence_run_finished", "defence_run", run.id, if status == STATUS_WON { "won" } else { "lost" });
         }
@@ -690,6 +778,24 @@ impl AppService {
         dto.level_ups = level_ups;
         dto.mismatch = mismatch;
         Ok(dto)
+    }
+
+    /// Итог оружия партии — в профиль. Запись не должна ломать конец партии: ошибка только в журнал.
+    async fn note_weapon_stats(&self, user_id: Uuid, s: &State) {
+        let rows: Vec<(String, i64, i64, i64, i64)> = s
+            .weapon_tally
+            .iter()
+            .filter_map(|t| {
+                let name = serde_json::to_value(t.kind).ok()?.as_str()?.to_string();
+                Some((name, i64::from(t.damage), i64::from(t.kills), i64::from(t.fired), i64::from(t.taken)))
+            })
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        if let Err(err) = self.repo.note_defence_weapon_stats(user_id, &rows).await {
+            tracing::warn!(target: "gotiga_server::domain", error = %err, "defence weapon stats not saved");
+        }
     }
 
     /// Сдать партию: поражение, непотраченная пыль уходит в кошелёк.
@@ -705,9 +811,13 @@ impl AppService {
                 settings.daily_dust_cap,
                 &killed_by_kind(&state),
                 (state.endless && !run.guest).then_some((run.figurine_id, i16::from(state.wave))),
+                (!state.endless && !run.guest && !run.hard).then(|| (run.figurine_id, stars_total(&state))),
+                (!state.endless && !run.guest && run.hard)
+                    .then(|| (run.figurine_id, stars_total(&state), i16::from(state.wave.min(state.waves)))),
             )
             .await?
             .ok_or_else(|| bad("stale"))?;
+        self.note_weapon_stats(user_id, &state).await;
         Self::log_domain_event("defence_run_abandoned", "defence_run", run.id, "lost");
         self.defence_run_dto(&done, None).await
     }
@@ -765,46 +875,6 @@ impl AppService {
         Ok(works)
     }
 
-    /// Деревья всех карт, что выходят на поле: своё автора или черновик.
-    pub async fn admin_defence_trees(&self) -> Result<Vec<AdminDefenceTree>> {
-        let trees = self.defence_trees().await?;
-        Ok(self
-            .defence_shelf()
-            .await?
-            .iter()
-            .filter_map(|c| {
-                let id: Uuid = c.id.parse().ok()?;
-                let stats = card_stats(c);
-                let saved = trees.get(&id).copied();
-                Some(AdminDefenceTree {
-                    card_id: id,
-                    slug: c.slug.clone(),
-                    title_ru: c.title_ru.clone(),
-                    title_en: c.title_en.clone(),
-                    saved: saved.is_some(),
-                    tree: saved.unwrap_or_else(|| defence_core::tree::draft(&stats)),
-                    actions: defence_core::card::numbers(&defence_core::balance::Balance::default(), &stats).actions,
-                })
-            })
-            .collect())
-    }
-
-    pub async fn admin_save_defence_tree(&self, req: SaveDefenceTree) -> Result<Vec<AdminDefenceTree>> {
-        let text = match &req.tree {
-            Some(t) => Some(write_json(t)?),
-            None => None,
-        };
-        let old = self.admin_defence_trees().await?.into_iter().find(|x| x.card_id == req.card_id);
-        self.repo.save_defence_tree(req.card_id, text.as_deref()).await?;
-        let trees = self.admin_defence_trees().await?;
-        if let (Some(old), Some(now)) = (old, trees.iter().find(|x| x.card_id == req.card_id)) {
-            if write_json(&old.tree)? != write_json(&now.tree)? {
-                self.log_defence_change("tree", &now.slug, &old.tree, &now.tree).await?;
-            }
-        }
-        Ok(trees)
-    }
-
     /// Проба ботом: средний отряд с полки на выбранном уровне проходит волны
     /// без человека, по зёрнам 1..=n.
     pub async fn admin_defence_probe(&self, req: DefenceProbeRequest) -> Result<DefenceProbeDto> {
@@ -820,7 +890,6 @@ impl AppService {
         if squad.len() < size {
             return Err(bad("noCards"));
         }
-        let trees = self.defence_trees().await?;
         let work = match req.figurine_id {
             Some(fid) => self.repo.list_defence_works().await?.into_iter().find(|w| w.figurine_id == fid),
             None => None,
@@ -830,16 +899,10 @@ impl AppService {
             armor: w.armor,
             material: read_material(&w.material).unwrap_or(defence_core::Material::Ceramic),
         });
-        let level = req.level.clamp(1, defence_core::tree::LEVEL_MAX);
+        let level = req.level.clamp(1, defence_core::level::LEVEL_MAX);
         let members: Vec<defence_core::Member> = squad
             .iter()
-            .map(|c| defence_core::Member {
-                stats: card_stats(c),
-                level,
-                tree: c.id.parse().ok().and_then(|id: Uuid| trees.get(&id).copied()),
-                finishes: None,
-                pool: false,
-            })
+            .map(|c| crate::defence::with_build(defence_core::Member::new(card_stats(c), level), c, &settings))
             .collect();
         // Волны из запроса проходят те же пределы, что и при сохранении.
         let own = match &req.waves {
@@ -849,6 +912,7 @@ impl AppService {
         let own_len = own.len();
         let waves = (!own.is_empty()).then_some(own);
         let n = req.seeds.clamp(1, 30) as u64;
+        let room_percent = settings.camera_zoom;
         let runs: Vec<defence_core::bot::Report> = tokio::task::spawn_blocking(move || {
             (1..=n)
                 .map(|seed| {
@@ -859,6 +923,7 @@ impl AppService {
                         waves: waves.clone(),
                         hard: req.hard,
                         balance: balance.clone(),
+                        room_percent,
                         ..Default::default()
                     })
                 })

@@ -8,7 +8,6 @@
 use defence_core::card::CardStats;
 use defence_core::ground::LandKind;
 use defence_core::shop::Item;
-use defence_core::tree::Tree;
 use defence_core::{Material, Member};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -96,6 +95,12 @@ pub struct DefenceSettings {
     pub daily_dust_cap: i32,
     /// Сколько волн играет гость.
     pub guest_waves: u8,
+    /// Масштаб комнаты на странице, в процентах: 100 — комната во всю сцену,
+    /// меньше — комната мельче с полем вокруг, больше — крупнее. Только картинка.
+    pub camera_zoom: u16,
+    /// Сила тряски поля на странице, в процентах: 0 — не трясётся, 100 — как было
+    /// до этой настройки. Только картинка.
+    pub shake_percent: u16,
     /// Отряд гостя: слаги трёх карт. Пусто — три карты первого ранга с разной
     /// дальностью ([`guest_squad`]).
     pub guest_cards: Vec<String>,
@@ -104,13 +109,68 @@ pub struct DefenceSettings {
     /// Картинки: вредители (`mouse`, `moth`, `damp`, `sunbeam`, `cat`), комната
     /// (`room`) и следы (`marks_ceramic` и т. п.). Нет картинки — заглушка.
     pub images: std::collections::BTreeMap<String, String>,
-    /// Дерево улучшений версии 2 для карт без дерева, исправленного автором:
-    /// эффекты способностей, выбор финала, свои пороги ступеней. Выключено —
-    /// как раньше. Идущие партии не меняются: дерево лежит в их состоянии.
-    pub tree_v2: bool,
-    /// Улучшения версии 3 (пул вместо дерева) для всех карт, в том числе с деревом,
-    /// исправленным автором; важнее `tree_v2`. Выключено — как раньше.
-    pub tree_v3: bool,
+    /// Пресеты вида удара: снаряд, вспышка выстрела, попадание, звук. Только
+    /// картинка и звук страницы, правила боя их не читают.
+    pub fx_presets: Vec<FxPreset>,
+    /// Пресет по слагу карты. Нет записи — вид по расе карты.
+    pub card_fx: std::collections::BTreeMap<String, String>,
+    /// Пресет по расе (id расы карты): вид у карт, которым пресет не назначен.
+    pub race_fx: std::collections::BTreeMap<String, String>,
+    /// Сборки выстрела: числа выстрела (правила боя) и вид с динамикой (картинка).
+    pub shot_builds: Vec<ShotBuildDef>,
+    /// Сборка выстрела по слагу карты. Нет записи — общие числа выстрела из баланса.
+    pub card_shot: std::collections::BTreeMap<String, String>,
+    /// Слотов оружия по слагу карты (1–4). Нет записи — общее число `weapons.slots` из баланса.
+    pub card_weapon_slots: std::collections::BTreeMap<String, u8>,
+    /// Протокол боя: партии, начатые при включённой настройке, пишут расчёты в базу
+    /// и проверяются на ошибки (`defence_core::protocol`). Правил боя не меняет.
+    pub protocol: bool,
+    /// Хард открыт сразу: без первой победы на работе в спокойном режиме (гостю закрыт всё равно).
+    pub hard_open: bool,
+}
+
+/// Сборка выстрела (лаборатория выстрела в админке).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShotBuildDef {
+    pub id: String,
+    pub name: String,
+    /// Числа выстрела по ключам `shot_build::KEYS`; чего нет — общее число баланса.
+    pub numbers: std::collections::BTreeMap<String, i32>,
+    /// Вид снаряда (`orb`, `lightning`…); пусто — вид карты по пресету.
+    pub kind: String,
+    /// Цвета снаряда (`#rrggbb`); пусто — цвета вида.
+    pub color: String,
+    pub color2: String,
+    /// Динамика отклика (`recoil`, `size`, `hitShake`…): только картинка страницы.
+    pub dynamics: std::collections::BTreeMap<String, f64>,
+}
+
+fn shot_color(c: &str) -> String {
+    let ok = c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit());
+    if ok { c.to_owned() } else { String::new() }
+}
+
+impl ShotBuildDef {
+    fn clamped(&mut self) {
+        self.id = self.id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':')).take(60).collect();
+        self.name = self.name.trim().chars().take(60).collect();
+        self.numbers = defence_core::shot_build::clean(&self.numbers);
+        const KINDS: [&str; 13] = ["orb", "bolt", "lightning", "blade", "fire", "ice", "shadow", "sparks", "shell", "bullet", "beam", "rocket", "pellet"];
+        if !KINDS.contains(&self.kind.as_str()) {
+            self.kind.clear();
+        }
+        self.color = shot_color(&self.color);
+        self.color2 = shot_color(&self.color2);
+        self.dynamics.retain(|k, v| k.len() <= 40 && v.is_finite());
+        while self.dynamics.len() > 30 {
+            let Some(k) = self.dynamics.keys().next_back().cloned() else { break };
+            self.dynamics.remove(&k);
+        }
+        for v in self.dynamics.values_mut() {
+            *v = v.clamp(-10_000.0, 10_000.0);
+        }
+    }
 }
 
 impl Default for DefenceSettings {
@@ -119,11 +179,195 @@ impl Default for DefenceSettings {
             enabled: false,
             daily_dust_cap: 60,
             guest_waves: 3,
+            camera_zoom: 100,
+            shake_percent: 40,
             guest_cards: Vec::new(),
             waves: Vec::new(),
             images: Default::default(),
-            tree_v2: false,
-            tree_v3: false,
+            fx_presets: Vec::new(),
+            card_fx: Default::default(),
+            race_fx: Default::default(),
+            shot_builds: Vec::new(),
+            card_shot: Default::default(),
+            card_weapon_slots: Default::default(),
+            protocol: false,
+            hard_open: false,
+        }
+    }
+}
+
+/// Вид снаряда в полёте.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FxProjectile {
+    /// `orb`, `bolt`, `lightning`, `blade`, `fire`, `ice`, `shadow`, `sparks`, `shell`, `bullet`, `beam`, `rocket`, `pellet`.
+    pub kind: String,
+    pub color: String,
+    pub color2: String,
+    /// Размер, % от обычного.
+    pub size: u16,
+    /// Свечение, 0–100.
+    pub glow: u8,
+    /// Длина следа, 0–100.
+    pub trail: u8,
+    /// Вращение, 0–100.
+    pub spin: u8,
+}
+
+/// Вспышка у карты в момент выстрела.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FxMuzzle {
+    /// `flash`, `burst`, `ring`, `none`.
+    pub kind: String,
+    pub color: String,
+    pub size: u16,
+    pub particles: u8,
+}
+
+/// Попадание по вредителю.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FxImpact {
+    /// `burst`, `ring`, `splash`, `cross`, `none`.
+    pub kind: String,
+    pub color: String,
+    pub size: u16,
+    pub particles: u8,
+    /// Тряска поля, 0–100.
+    pub shake: u8,
+    /// Остановка кадра, 0–100.
+    pub freeze: u8,
+}
+
+/// Звук: готовый (`magic`, `arrow`, `fire`, `ice`, `blade`, `shadow`, `zap`,
+/// `soft`), свой файл (путь `/static/…` или `https://…`) или пусто — звук по умолчанию.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FxSound {
+    pub shot: String,
+    pub hit: String,
+    /// Громкость, 0–100.
+    pub volume: u8,
+}
+
+/// Отличия способности от обычного удара: пусто и 0 — как у пресета.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FxAbility {
+    /// Для броска — вид снаряда, для площади и особой — вид попадания.
+    pub kind: String,
+    pub color: String,
+    /// Размер, % от обычного; 0 — как у пресета.
+    pub size: u16,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FxPreset {
+    pub id: String,
+    pub name: String,
+    pub projectile: FxProjectile,
+    pub muzzle: FxMuzzle,
+    pub impact: FxImpact,
+    pub sound: FxSound,
+    /// Бросок, удар по площади и особая способность (Q).
+    pub throw: FxAbility,
+    pub area: FxAbility,
+    pub special: FxAbility,
+    /// Автор сохранил этот вид в «Мои виды»; остальные существуют, пока их кто-то берёт.
+    pub mine: bool,
+}
+
+impl Default for FxProjectile {
+    fn default() -> Self {
+        Self { kind: "orb".into(), color: "#c65f3c".into(), color2: "#f8e3b0".into(), size: 100, glow: 60, trail: 50, spin: 0 }
+    }
+}
+impl Default for FxMuzzle {
+    fn default() -> Self {
+        Self { kind: "flash".into(), color: "#ffe9a8".into(), size: 100, particles: 6 }
+    }
+}
+impl Default for FxImpact {
+    fn default() -> Self {
+        Self { kind: "burst".into(), color: "#c65f3c".into(), size: 100, particles: 10, shake: 30, freeze: 30 }
+    }
+}
+impl Default for FxSound {
+    fn default() -> Self {
+        Self { shot: String::new(), hit: String::new(), volume: 60 }
+    }
+}
+impl Default for FxPreset {
+    fn default() -> Self {
+        Self { id: String::new(), name: String::new(), projectile: Default::default(), muzzle: Default::default(), impact: Default::default(), sound: Default::default(), throw: Default::default(), area: Default::default(), special: Default::default(), mine: false }
+    }
+}
+
+fn clean_color(c: &mut String, fallback: &str) {
+    let ok = c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|ch| ch.is_ascii_hexdigit());
+    if !ok {
+        *c = fallback.to_string();
+    }
+}
+
+fn clean_kind(k: &mut String, allowed: &[&str]) {
+    if !allowed.contains(&k.as_str()) {
+        *k = allowed[0].to_string();
+    }
+}
+
+fn clean_sound(s: &mut String) {
+    const BUILT_IN: [&str; 8] = ["magic", "arrow", "fire", "ice", "blade", "shadow", "zap", "soft"];
+    let ok = s.is_empty() || BUILT_IN.contains(&s.as_str()) || (s.len() <= 500 && (s.starts_with("/static/") || s.starts_with("https://")));
+    if !ok {
+        s.clear();
+    }
+}
+
+impl FxPreset {
+    fn clamped(&mut self) {
+        self.id.retain(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        self.id.truncate(40);
+        self.name = self.name.trim().chars().take(60).collect();
+        let p = &mut self.projectile;
+        clean_kind(&mut p.kind, &["orb", "bolt", "lightning", "blade", "fire", "ice", "shadow", "sparks", "shell", "bullet", "beam", "rocket", "pellet"]);
+        clean_color(&mut p.color, "#c65f3c");
+        clean_color(&mut p.color2, "#f8e3b0");
+        p.size = p.size.clamp(40, 400);
+        p.glow = p.glow.min(100);
+        p.trail = p.trail.min(100);
+        p.spin = p.spin.min(100);
+        let m = &mut self.muzzle;
+        clean_kind(&mut m.kind, &["flash", "burst", "ring", "none"]);
+        clean_color(&mut m.color, "#ffe9a8");
+        m.size = m.size.clamp(40, 400);
+        m.particles = m.particles.min(40);
+        let i = &mut self.impact;
+        clean_kind(&mut i.kind, &["burst", "ring", "splash", "cross", "none"]);
+        clean_color(&mut i.color, "#c65f3c");
+        i.size = i.size.clamp(40, 400);
+        i.particles = i.particles.min(40);
+        i.shake = i.shake.min(100);
+        i.freeze = i.freeze.min(100);
+        clean_sound(&mut self.sound.shot);
+        clean_sound(&mut self.sound.hit);
+        self.sound.volume = self.sound.volume.min(100);
+        for (a, kinds) in [
+            (&mut self.throw, &["", "orb", "bolt", "lightning", "blade", "fire", "ice", "shadow", "sparks", "shell", "bullet", "beam", "rocket", "pellet"][..]),
+            (&mut self.area, &["", "burst", "ring", "splash", "cross", "none"][..]),
+            (&mut self.special, &["", "burst", "ring", "splash", "cross", "none"][..]),
+        ] {
+            if !kinds.contains(&a.kind.as_str()) {
+                a.kind.clear();
+            }
+            if !a.color.is_empty() {
+                clean_color(&mut a.color, "");
+            }
+            if a.size != 0 {
+                a.size = a.size.clamp(40, 400);
+            }
         }
     }
 }
@@ -133,6 +377,8 @@ impl DefenceSettings {
     pub fn clamped(mut self) -> Self {
         self.daily_dust_cap = self.daily_dust_cap.clamp(0, 10_000);
         self.guest_waves = self.guest_waves.clamp(1, 5);
+        self.camera_zoom = self.camera_zoom.clamp(40, 200);
+        self.shake_percent = self.shake_percent.clamp(0, 100);
         self.guest_cards.truncate(SQUAD);
         self.waves.truncate(20);
         for w in &mut self.waves {
@@ -145,6 +391,30 @@ impl DefenceSettings {
             w.sort_by_key(|g| g.at);
         }
         self.waves.retain(|w| !w.is_empty());
+        self.fx_presets.truncate(60);
+        for p in &mut self.fx_presets {
+            p.clamped();
+        }
+        self.fx_presets.retain(|p| !p.id.is_empty());
+        let mut seen = std::collections::HashSet::new();
+        self.fx_presets.retain(|p| seen.insert(p.id.clone()));
+        let ids: std::collections::HashSet<String> = self.fx_presets.iter().map(|p| p.id.clone()).collect();
+        self.card_fx.retain(|k, v| k.len() <= 120 && ids.contains(v));
+        self.race_fx.retain(|k, v| k.len() <= 120 && ids.contains(v));
+        self.shot_builds.truncate(40);
+        for b in &mut self.shot_builds {
+            b.clamped();
+        }
+        self.shot_builds.retain(|b| !b.id.is_empty() && !b.name.is_empty());
+        let mut seen = std::collections::HashSet::new();
+        self.shot_builds.retain(|b| seen.insert(b.id.clone()));
+        let build_ids: std::collections::HashSet<String> = self.shot_builds.iter().map(|b| b.id.clone()).collect();
+        self.card_shot.retain(|k, v| k.len() <= 120 && build_ids.contains(v));
+        self.card_weapon_slots.retain(|k, v| k.len() <= 120 && (1..=4).contains(v));
+        while self.card_weapon_slots.len() > 400 {
+            let Some(k) = self.card_weapon_slots.keys().next_back().cloned() else { break };
+            self.card_weapon_slots.remove(&k);
+        }
         self.images.retain(|k, v| {
             const KEYS: [&str; 11] = [
                 "mouse",
@@ -262,17 +532,20 @@ fn race_slug(c: &BattleCardDto) -> String {
     slug.to_string()
 }
 
-/// Карта отряда. При `v3` — улучшения версии 3, дерево автора не используется
-/// (остаётся в базе и действует при выключенном флажке). Иначе дерево, исправленное
-/// автором, остаётся деревом версии 1; без него при `v2` — черновик версии 2.
-pub fn member(c: &BattleCardDto, xp: u32, tree: Option<Tree>, v2: bool, v3: bool) -> Member {
-    let level = defence_core::tree::level_for(xp);
-    match tree {
-        _ if v3 => Member::v3(card_stats(c), level),
-        Some(tree) => Member { stats: card_stats(c), level, tree: Some(tree), finishes: None, pool: false },
-        None if v2 => Member::v2(card_stats(c), level),
-        None => Member { stats: card_stats(c), level, tree: None, finishes: None, pool: false },
+/// Карта отряда: показатели с полки и уровень обороны по накопленному опыту.
+pub fn member(c: &BattleCardDto, xp: u32, settings: &DefenceSettings) -> Member {
+    with_build(Member::new(card_stats(c), defence_core::level::level_for(xp)), c, settings)
+}
+
+/// Сборка выстрела карты: свои числа выстрела вместо общих. Кладёт только сервер.
+pub fn with_build(mut m: Member, c: &BattleCardDto, settings: &DefenceSettings) -> Member {
+    if let Some(n) = settings.card_weapon_slots.get(&c.slug) {
+        m.weapon_slots = (*n).clamp(1, 4);
     }
+    if let Some(b) = settings.card_shot.get(&c.slug).and_then(|id| settings.shot_builds.iter().find(|b| &b.id == id)) {
+        m.shot = b.numbers.clone();
+    }
+    m
 }
 
 /// Отряд гостя, пока админ не выбрал своих: три карты первого ранга с разной
@@ -304,21 +577,24 @@ pub fn guest_squad<'a>(cards: &[&'a BattleCardDto]) -> Vec<&'a BattleCardDto> {
 // ── Открытое печатью ─────────────────────────────────────────────────────────
 
 /// Что открывает печать за пройденные 10 волн, по порядку: каждая первая
-/// победа на работе (и отдельно на «Тяжёлом») открывает следующее.
+/// победа на работе (и отдельно на харде) открывает следующее.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "key")]
 pub enum Unlock {
     Land(LandKind),
     Item(Item),
+    Weapon(defence_core::weapons::WeaponKind),
 }
 
-pub const UNLOCK_ORDER: [Unlock; 6] = [
+pub const UNLOCK_ORDER: [Unlock; 8] = [
     Unlock::Land(LandKind::Rug),
     Unlock::Item(Item::CatBell),
     Unlock::Land(LandKind::Mousetrap),
     Unlock::Item(Item::Thorns),
     Unlock::Item(Item::DustMagnet),
     Unlock::Item(Item::Pierce),
+    Unlock::Weapon(defence_core::weapons::WeaponKind::Laser),
+    Unlock::Weapon(defence_core::weapons::WeaponKind::Mines),
 ];
 
 impl Unlock {
@@ -328,6 +604,7 @@ impl Unlock {
         match self {
             Unlock::Land(l) => ("land", key(serde_json::to_value(l).unwrap_or_default())),
             Unlock::Item(i) => ("item", key(serde_json::to_value(i).unwrap_or_default())),
+            Unlock::Weapon(w) => ("weapon", key(serde_json::to_value(w).unwrap_or_default())),
         }
     }
 
@@ -336,6 +613,7 @@ impl Unlock {
         match kind {
             "land" => serde_json::from_value(v).ok().map(Unlock::Land),
             "item" => serde_json::from_value(v).ok().map(Unlock::Item),
+            "weapon" => serde_json::from_value(v).ok().map(Unlock::Weapon),
             _ => None,
         }
     }
@@ -405,6 +683,9 @@ pub struct WaveRequest {
     pub log: defence_core::replay::WaveLog,
     #[serde(default)]
     pub browser: BrowserResult,
+    /// Кадры, потерянный ввод и отпечатки состояния; страница шлёт, когда у партии включён протокол.
+    #[serde(default)]
+    pub page: Option<defence_core::protocol::PageStats>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -438,11 +719,16 @@ pub struct DefenceWorkDto {
     pub health: i32,
     pub armor: i32,
     pub material: String,
-    /// Защищена этим человеком на обычной ступени — открыт «Тяжёлый».
+    /// Защищена этим человеком на спокойном режиме — открыт «Хард».
     pub won: bool,
     pub won_hard: bool,
     /// Лучший результат в бесконечных волнах: сколько волн пройдено.
     pub best_endless: Option<i32>,
+    /// Лучшее число звёзд за одну партию на обычных волнах.
+    pub best_stars: Option<i32>,
+    /// Хард: лучшее число звёзд за партию и сколько волн пройдено дальше всего.
+    pub best_hard_stars: Option<i32>,
+    pub best_hard_waves: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -455,6 +741,18 @@ pub struct DefenceCardLevel {
     pub next_xp: Option<u32>,
 }
 
+/// Последний выбор игрока в мастере начала партии.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefenceLastChoice {
+    pub figurine_id: Option<Uuid>,
+    pub hard: bool,
+    pub endless: bool,
+    pub condition: Option<String>,
+    pub squad_size: u8,
+    pub card_ids: Vec<Uuid>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DefenceHomeDto {
@@ -462,6 +760,12 @@ pub struct DefenceHomeDto {
     pub works: Vec<DefenceWorkDto>,
     pub guest: bool,
     pub guest_waves: u8,
+    /// Хард открыт на любой работе (настройка автора).
+    pub hard_open: bool,
+    /// Масштаб комнаты на странице, в процентах.
+    pub camera_zoom: u16,
+    /// Сила тряски поля в процентах.
+    pub shake_percent: u16,
     /// Отряд гостя: слаги.
     pub guest_cards: Vec<String>,
     /// Свои карты, которые можно взять в отряд.
@@ -470,10 +774,35 @@ pub struct DefenceHomeDto {
     pub unlocked: Vec<Unlock>,
     pub current: Option<DefenceRunDto>,
     pub images: std::collections::BTreeMap<String, String>,
+    pub fx_presets: Vec<FxPreset>,
+    pub card_fx: std::collections::BTreeMap<String, String>,
+    pub race_fx: std::collections::BTreeMap<String, String>,
+    /// Сборки выстрела, назначенные картам, и кому какая (слаг → id сборки).
+    pub shot_builds: Vec<ShotBuildDef>,
+    pub card_shot: std::collections::BTreeMap<String, String>,
     pub daily_dust_cap: i32,
     pub dust_room: i32,
     /// Побитые вредители человека: (вид, сколько). У гостя пусто.
     pub bestiary: Vec<(String, i32)>,
+    /// Оружие человека для профиля: любимое первым. У гостя пусто.
+    #[serde(default)]
+    pub weapon_stats: Vec<WeaponStatDto>,
+    /// Прошлый выбор в мастере; у гостя и у нового игрока нет.
+    pub last_choice: Option<DefenceLastChoice>,
+}
+
+/// Итог оружия одного вида в профиле.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WeaponStatDto {
+    pub kind: String,
+    pub damage: i64,
+    pub kills: i64,
+    pub fired: i64,
+    pub taken: i64,
+    pub games: i32,
+    pub best_damage: i32,
+    pub best_kills: i32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -500,27 +829,6 @@ pub struct SaveDefenceWork {
     pub health: i32,
     pub armor: i32,
     pub material: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AdminDefenceTree {
-    pub card_id: Uuid,
-    pub slug: String,
-    pub title_ru: String,
-    pub title_en: String,
-    /// Своё дерево автора; `false` — черновик движка.
-    pub saved: bool,
-    pub tree: Tree,
-    pub actions: [defence_core::Action; 3],
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SaveDefenceTree {
-    pub card_id: Uuid,
-    /// `None` — вернуть черновик (строка удаляется).
-    pub tree: Option<Tree>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -613,6 +921,51 @@ mod tests {
         let s = s.clamped();
         assert_eq!(s.images.len(), 1);
     }
+
+    #[test]
+    fn effect_presets_are_cleaned() {
+        let mut s = DefenceSettings::default();
+        let mut bad = FxPreset { id: "a b!c".into(), name: "x".into(), ..Default::default() };
+        bad.projectile.kind = "evil".into();
+        bad.projectile.color = "red".into();
+        bad.projectile.size = 9000;
+        bad.sound.shot = "javascript:1".into();
+        bad.sound.hit = "/static/audio/a.mp3".into();
+        s.fx_presets.push(bad);
+        s.fx_presets.push(FxPreset { id: "ab".into(), ..Default::default() });
+        s.fx_presets.push(FxPreset { id: "ab".into(), ..Default::default() });
+        s.fx_presets.push(FxPreset::default());
+        s.card_fx.insert("card-1".into(), "ab".into());
+        s.card_fx.insert("card-2".into(), "gone".into());
+        let s = s.clamped();
+        assert_eq!(s.fx_presets.len(), 2);
+        let p = &s.fx_presets[0];
+        assert_eq!(p.id, "abc");
+        assert_eq!(p.projectile.kind, "orb");
+        assert_eq!(p.projectile.color, "#c65f3c");
+        assert_eq!(p.projectile.size, 400);
+        assert_eq!(p.sound.shot, "");
+        assert_eq!(p.sound.hit, "/static/audio/a.mp3");
+        assert_eq!(s.card_fx.len(), 1);
+    }
+
+    #[test]
+    fn effect_abilities_and_races_are_cleaned() {
+        let mut s = DefenceSettings::default();
+        let mut p = FxPreset { id: "a".into(), ..Default::default() };
+        p.throw = FxAbility { kind: "ring".into(), color: "nope".into(), size: 5 };
+        p.area = FxAbility { kind: "ring".into(), color: "#112233".into(), size: 9999 };
+        p.sound.volume = 250;
+        s.fx_presets.push(p);
+        s.race_fx.insert("race-1".into(), "a".into());
+        s.race_fx.insert("race-2".into(), "gone".into());
+        let s = s.clamped();
+        let p = &s.fx_presets[0];
+        assert_eq!(p.throw, FxAbility { kind: String::new(), color: String::new(), size: 40 });
+        assert_eq!(p.area, FxAbility { kind: "ring".into(), color: "#112233".into(), size: 400 });
+        assert_eq!(p.sound.volume, 100);
+        assert_eq!(s.race_fx.len(), 1);
+    }
 }
 
 
@@ -639,7 +992,7 @@ pub struct DefenceChangeRow {
 #[serde(rename_all = "camelCase")]
 pub struct DefenceChangeDto {
     pub id: i64,
-    /// `settings`, `waves`, `pictures`, `work`, `tree`.
+    /// `settings`, `waves`, `pictures`, `work`; у прежних записей ещё `tree`.
     pub section: String,
     /// Что правили: работа или карта; у общих разделов пусто.
     pub subject: String,
@@ -828,4 +1181,46 @@ fn preset(light: bool) -> Balance {
         }
     }
     b
+}
+
+#[cfg(test)]
+mod shot_build_tests {
+    use super::*;
+
+    #[test]
+    fn shot_builds_are_cleaned_and_cards_point_only_at_real_builds() {
+        let mut s = DefenceSettings::default();
+        let mut b = ShotBuildDef { id: "u:a".into(), name: "  Пулемёт  ".into(), color: "red".into(), ..Default::default() };
+        b.numbers.insert("shotSpeed".into(), i32::MAX);
+        b.numbers.insert("mouseHp".into(), 5);
+        b.kind = "nonsense".into();
+        s.shot_builds.push(b.clone());
+        s.shot_builds.push(b);
+        s.shot_builds.push(ShotBuildDef { id: String::new(), name: "x".into(), ..Default::default() });
+        s.card_shot.insert("card-1".into(), "u:a".into());
+        s.card_shot.insert("card-2".into(), "gone".into());
+        let s = s.clamped();
+        assert_eq!(s.shot_builds.len(), 1);
+        assert_eq!(s.shot_builds[0].name, "Пулемёт");
+        assert_eq!(s.shot_builds[0].color, "");
+        assert_eq!(s.shot_builds[0].kind, "");
+        assert_eq!(s.shot_builds[0].numbers.len(), 1);
+        assert!(s.shot_builds[0].numbers["shotSpeed"] < i32::MAX);
+        assert_eq!(s.card_shot.len(), 1);
+    }
+
+    #[test]
+    fn shake_percent_is_kept_inside_its_limits_and_starts_low() {
+        let high = DefenceSettings { shake_percent: 900, ..Default::default() }.clamped();
+        assert_eq!(high.shake_percent, 100);
+        assert_eq!(DefenceSettings::default().shake_percent, 40);
+    }
+
+    #[test]
+    fn camera_zoom_is_kept_inside_its_limits() {
+        let low = DefenceSettings { camera_zoom: 1, ..Default::default() }.clamped();
+        let high = DefenceSettings { camera_zoom: 900, ..Default::default() }.clamped();
+        assert_eq!((low.camera_zoom, high.camera_zoom), (40, 200));
+        assert_eq!(DefenceSettings::default().camera_zoom, 100);
+    }
 }

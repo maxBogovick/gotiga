@@ -3,12 +3,12 @@
 
 mod common;
 
-use common::{setup, setup_v2};
+use common::{setup, setup_races};
 use defence_core::shop::Item;
 use defence_core::*;
 
 fn ready(v2: bool) -> State {
-    let mut s = new_game(&if v2 { setup_v2(5, 3, 4, false) } else { setup(5, 3, 4, false) });
+    let mut s = new_game(&if v2 { setup_races(5, 3, 4, false) } else { setup(5, 3, 4, false) });
     s.phase = Phase::Ready;
     s.dust = 1000;
     s.offer = vec![Reward::Damage, Reward::Armor, Reward::Health];
@@ -134,10 +134,10 @@ fn work_armor_and_extra_land_cannot_be_sold() {
 }
 
 #[test]
-fn version_two_cards_get_more_rewards() {
+fn all_rewards_can_come_up() {
     let mut seen = std::collections::HashSet::new();
     for seed in 1..60u64 {
-        let mut s = new_game(&setup_v2(seed, 3, 4, false));
+        let mut s = new_game(&setup_races(seed, 3, 4, false));
         s.phase = Phase::Ready;
         s.dust = 1000;
         s.squad[0].hp = 1;
@@ -151,18 +151,6 @@ fn version_two_cards_get_more_rewards() {
         seen.extend(s.offer);
     }
     assert!(seen.contains(&Reward::Mending) || seen.contains(&Reward::Insight), "новые награды выпадают");
-    let mut old = std::collections::HashSet::new();
-    for seed in 1..60u64 {
-        let mut s = new_game(&setup(seed, 3, 4, false));
-        s.phase = Phase::Ready;
-        s.dust = 1000;
-        s.work.hp = 1;
-        s.seed = seed;
-        s.offer = vec![Reward::Damage];
-        let s = run(s, Command::MoreOptions { of: OfferKind::Rewards }).unwrap();
-        old.extend(s.offer);
-    }
-    assert!(old.iter().all(|r| !matches!(r, Reward::Mending | Reward::Insight | Reward::LandPick | Reward::WorkArmor | Reward::WorkShield)));
 }
 
 #[test]

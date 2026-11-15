@@ -23,6 +23,10 @@ impl Balance {
         match kind {
             PestKind::Mouse => n(p.mouse_hp, p.mouse_armor, p.mouse_speed, p.mouse_hit, p.mouse_period, p.mouse_range, p.mouse_radius, p.mouse_knockback),
             PestKind::Moth => n(p.moth_hp, p.moth_armor, p.moth_speed, p.moth_hit, p.moth_period, p.moth_range, p.moth_radius, 0),
+            // Новые виды считаются от чисел мыши и моли: свои числа в админке не заведены.
+            PestKind::Thief => n(p.mouse_hp * 6 / 10, p.mouse_armor, p.mouse_speed * 14 / 10, (p.mouse_hit / 2).max(1), p.mouse_period, p.mouse_range, p.mouse_radius, 0),
+            PestKind::Alpha => n(p.mouse_hp * 5, p.mouse_armor + 1, p.mouse_speed * 7 / 10, p.mouse_hit * 2, p.mouse_period, p.mouse_range, p.mouse_radius * 14 / 10, p.mouse_knockback * 2),
+            PestKind::Queen => n(p.moth_hp * 4, p.moth_armor, p.moth_speed * 6 / 10, p.moth_hit, p.moth_period, p.moth_range, p.moth_radius * 14 / 10, 0),
             PestKind::Damp => n(p.damp_hp, p.damp_armor, p.damp_speed, p.damp_hit, p.damp_period, p.damp_range, p.damp_radius, 0),
             // У луча нет здоровья для ударов, брони и размера: они от чисел не зависят.
             PestKind::Sunbeam => n(1, 0, p.sunbeam_speed, p.sunbeam_hit, p.sunbeam_period, p.sunbeam_range, 300, 0),
@@ -37,8 +41,8 @@ impl Balance {
     pub fn against(&self, kind: PestKind, m: Material) -> i32 {
         let p = &self.pests;
         match (kind, m) {
-            (PestKind::Moth, Material::Cloth) => p.vs_moth_cloth,
-            (PestKind::Mouse, Material::Wood) => p.vs_mouse_wood,
+            (PestKind::Moth | PestKind::Queen, Material::Cloth) => p.vs_moth_cloth,
+            (PestKind::Mouse | PestKind::Thief | PestKind::Alpha, Material::Wood) => p.vs_mouse_wood,
             (PestKind::Cat, Material::Ceramic) => p.vs_cat_ceramic,
             (PestKind::Damp, Material::Wood | Material::Metal) => p.vs_damp_wood_metal,
             (PestKind::Damp, Material::Cloth) => p.vs_damp_cloth,
@@ -54,6 +58,9 @@ impl Balance {
         match kind {
             PestKind::Mouse => e.kill_dust_mouse,
             PestKind::Moth => e.kill_dust_moth,
+            PestKind::Thief => e.kill_dust_mouse + 1,
+            PestKind::Alpha => (e.kill_dust_cat / 2).max(3),
+            PestKind::Queen => e.kill_dust_moth * 3,
             PestKind::Damp => e.kill_dust_damp,
             PestKind::Sunbeam => e.kill_dust_sunbeam,
             PestKind::Cat => e.kill_dust_cat,
@@ -113,36 +120,13 @@ impl Balance {
         }
     }
 
-    /// С какого уровня обороны открыта каждая из четырёх ступеней ветки.
-    pub fn step_levels(&self) -> [u8; 4] {
-        let r = &self.rewards;
-        [r.step_level_1, r.step_level_2, r.step_level_3, r.step_level_4].map(|v| v.clamp(1, 255) as u8)
-    }
-
-    /// Сколько ступеней каждой ветки открыто на этом уровне.
-    pub fn opened(&self, level: u8) -> u8 {
-        self.step_levels().iter().filter(|&&need| level >= need).count() as u8
-    }
-
-    /// То же для дерева версии 2: свои пороги.
-    pub fn step_levels_v2(&self) -> [u8; 4] {
-        let r = &self.effects;
-        [r.step_level_1, r.step_level_2, r.step_level_3, r.step_level_4].map(|v| v.clamp(1, 255) as u8)
-    }
-
-    /// Сколько ступеней открыто на этом уровне у дерева нужной версии.
-    pub fn opened_for(&self, level: u8, v2: bool) -> u8 {
-        let levels = if v2 { self.step_levels_v2() } else { self.step_levels() };
-        levels.iter().filter(|&&need| level >= need).count() as u8
-    }
-
     /// Числа в жёстких пределах: сервер и страница не пропускают за них ничего.
     pub fn clamped(mut self) -> Self {
         self.clamp_hard();
         self
     }
 
-    /// Числа «Тяжёлого» вписаны в сами числа: скорости, лучи, огонь и цены
+    /// Числа харда вписаны в сами числа: скорости, лучи, огонь и цены
     /// умножены на его проценты. Здоровье и размер групп движок читает из
     /// `hard` отдельно. Вызывается один раз при начале партии.
     pub fn for_play(mut self, hard: bool) -> Self {
@@ -163,6 +147,21 @@ impl Balance {
             *v = *v * 100 / h.beam_rate_percent.max(1);
         }
         mul(&mut b.burn_hit, h.fire_percent);
+        for v in [
+            &mut self.weapons.price_crossbow,
+            &mut self.weapons.price_shotgun,
+            &mut self.weapons.price_boomerang,
+            &mut self.weapons.price_ice,
+            &mut self.weapons.price_chain,
+            &mut self.weapons.price_pots,
+            &mut self.weapons.price_laser,
+            &mut self.weapons.price_mines,
+            &mut self.weapons.price_flame,
+            &mut self.weapons.price_ram,
+            &mut self.weapons.price_magnet,
+        ] {
+            mul(v, h.price_percent);
+        }
         let e = &mut self.economy;
         let prices = [
             &mut e.heal_price,
@@ -236,9 +235,6 @@ mod tests {
     #[test]
     fn defaults_agree_with_the_constants_kept_elsewhere() {
         let b = Balance::default();
-        assert_eq!(b.step_levels(), crate::tree::STEP_LEVEL);
-        assert_eq!(b.rewards.boost_max, i32::from(crate::tree::BOOST_MAX));
-        assert_eq!(b.rewards.boost_percent, crate::tree::BOOST_PERCENT);
         assert_eq!(b.economy.heal_price, crate::shop::HEAL_PRICE);
         assert_eq!(b.economy.repair_price, crate::shop::REPAIR_PRICE);
         assert_eq!(b.economy.repair_step, crate::shop::REPAIR_STEP);

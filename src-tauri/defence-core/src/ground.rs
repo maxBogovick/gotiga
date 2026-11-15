@@ -9,11 +9,85 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CENTER_X, CENTER_Y, ROOM_H, ROOM_W};
-
 pub const CELL: i32 = 1000;
-pub const COLS: i32 = ROOM_W / CELL;
-pub const ROWS: i32 = ROOM_H / CELL;
+/// Размер обычной комнаты в клетках.
+pub const BASE_COLS: u8 = 16;
+pub const BASE_ROWS: u8 = 10;
+/// Самая большая комната: от неё зависит и длина пути вредителей.
+pub const ROOM_COLS_MAX: u8 = 40;
+pub const ROOM_ROWS_MAX: u8 = 24;
+
+/// Размер комнаты в клетках. Работа всегда в центре, поэтому оба числа чётные.
+/// Обычная комната 16 × 10; настройка «Масштаб комнаты» ниже 100 % делает её больше.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Room {
+    pub cols: u8,
+    pub rows: u8,
+    /// Хард: работа стоит внизу по центру, а не в центре комнаты.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub low: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// Сколько тысячных клетки от нижней стены до середины работы в харде. Кратно клетке,
+/// чтобы клетки под работой (`under_work`) считались так же, как в центре.
+pub const LOW_MARGIN: i32 = 2000;
+
+impl Default for Room {
+    fn default() -> Self {
+        Room { cols: BASE_COLS, rows: BASE_ROWS, low: false }
+    }
+}
+
+impl Room {
+    /// Комната для масштаба в процентах: 100 и больше, а также 0 — обычная;
+    /// меньше 100 — во столько раз больше по каждой стороне.
+    pub fn for_percent(percent: u16) -> Room {
+        if percent == 0 || percent >= 100 {
+            return Room::default();
+        }
+        let even = |base: u8, max: u8| -> u8 {
+            let raw = i32::from(base) * 100 * 2 / i32::from(percent); // удвоено, чтобы округлять до чётного
+            let v = ((raw + 2) / 4) * 2;
+            v.clamp(i32::from(base), i32::from(max)) as u8
+        };
+        let cols = even(BASE_COLS, ROOM_COLS_MAX);
+        Room { cols, rows: even(BASE_ROWS, ROOM_ROWS_MAX), low: false }
+    }
+
+    pub fn is_base(&self) -> bool {
+        *self == Room::default()
+    }
+
+    /// Та же комната, но с работой внизу (хард).
+    pub fn lowered(self) -> Room {
+        Room { low: true, ..self }
+    }
+
+    pub fn w(&self) -> i32 {
+        i32::from(self.cols) * CELL
+    }
+
+    pub fn h(&self) -> i32 {
+        i32::from(self.rows) * CELL
+    }
+
+    /// Где стоит работа.
+    pub fn cx(&self) -> i32 {
+        self.w() / 2
+    }
+
+    pub fn cy(&self) -> i32 {
+        if self.low { self.h() - LOW_MARGIN } else { self.h() / 2 }
+    }
+
+    pub fn contains_cell(&self, cx: i32, cy: i32) -> bool {
+        (0..i32::from(self.cols)).contains(&cx) && (0..i32::from(self.rows)).contains(&cy)
+    }
+}
 /// Сколько земель может стоять в комнате сразу.
 pub const LANDS_MAX: usize = 12;
 
@@ -80,13 +154,13 @@ pub fn center(cx: i32, cy: i32) -> (i32, i32) {
     (cx * CELL + CELL / 2, cy * CELL + CELL / 2)
 }
 
-pub fn cell_of(x: i32, y: i32) -> (i32, i32) {
-    ((x / CELL).clamp(0, COLS - 1), (y / CELL).clamp(0, ROWS - 1))
+pub fn cell_of(room: Room, x: i32, y: i32) -> (i32, i32) {
+    ((x / CELL).clamp(0, i32::from(room.cols) - 1), (y / CELL).clamp(0, i32::from(room.rows) - 1))
 }
 
 /// Клетки под работой: туда земли не ставятся.
-pub fn under_work(cx: i32, cy: i32) -> bool {
-    let (wx, wy) = (CENTER_X / CELL, CENTER_Y / CELL);
+pub fn under_work(room: Room, cx: i32, cy: i32) -> bool {
+    let (wx, wy) = (room.cx() / CELL, room.cy() / CELL);
     (wx - 1..=wx).contains(&cx) && (wy - 1..=wy).contains(&cy)
 }
 
@@ -95,10 +169,9 @@ pub fn land_at(lands: &[Land], cx: i32, cy: i32) -> Option<&Land> {
 }
 
 /// Можно ли поставить землю на клетку.
-pub fn can_place(lands: &[Land], cx: i32, cy: i32, lands_max: i32) -> bool {
-    (0..COLS).contains(&cx)
-        && (0..ROWS).contains(&cy)
-        && !under_work(cx, cy)
+pub fn can_place(room: Room, lands: &[Land], cx: i32, cy: i32, lands_max: i32) -> bool {
+    room.contains_cell(cx, cy)
+        && !under_work(room, cx, cy)
         && land_at(lands, cx, cy).is_none()
         && (lands.len() as i32) < lands_max
 }
@@ -109,7 +182,7 @@ fn screen(lands: &[Land], cx: i32, cy: i32) -> bool {
 
 /// Есть ли ширма на прямой между точками. Проверка по точкам через 250:
 /// клетка в 1000 не проскочит.
-pub fn screen_between(lands: &[Land], ax: i32, ay: i32, bx: i32, by: i32) -> bool {
+pub fn screen_between(room: Room, lands: &[Land], ax: i32, ay: i32, bx: i32, by: i32) -> bool {
     if !lands.iter().any(|l| l.kind == LandKind::Screen) {
         return false;
     }
@@ -118,7 +191,7 @@ pub fn screen_between(lands: &[Land], ax: i32, ay: i32, bx: i32, by: i32) -> boo
     (0..=n).any(|i| {
         let x = ax + (bx - ax) * i / n;
         let y = ay + (by - ay) * i / n;
-        let (cx, cy) = cell_of(x, y);
+        let (cx, cy) = cell_of(room, x, y);
         screen(lands, cx, cy)
     })
 }
@@ -126,14 +199,14 @@ pub fn screen_between(lands: &[Land], ax: i32, ay: i32, bx: i32, by: i32) -> boo
 /// Куда идти бегущему вредителю к точке (tx, ty): прямо, если ширм на пути
 /// нет; иначе в центр соседней клетки, с которой путь в обход короче. Если
 /// обхода нет — прямо: вредитель не встаёт насовсем.
-pub fn waypoint(lands: &[Land], x: i32, y: i32, tx: i32, ty: i32) -> (i32, i32) {
-    if !screen_between(lands, x, y, tx, ty) {
+pub fn waypoint(room: Room, lands: &[Land], x: i32, y: i32, tx: i32, ty: i32) -> (i32, i32) {
+    if !screen_between(room, lands, x, y, tx, ty) {
         return (tx, ty);
     }
-    let cols = COLS as usize;
-    let rows = ROWS as usize;
+    let cols = usize::from(room.cols);
+    let rows = usize::from(room.rows);
     let mut far = vec![u16::MAX; cols * rows];
-    let (gx, gy) = cell_of(tx, ty);
+    let (gx, gy) = cell_of(room, tx, ty);
     let mut queue = std::collections::VecDeque::new();
     let at = |cx: i32, cy: i32| cy as usize * cols + cx as usize;
     far[at(gx, gy)] = 0;
@@ -141,7 +214,7 @@ pub fn waypoint(lands: &[Land], x: i32, y: i32, tx: i32, ty: i32) -> (i32, i32) 
     while let Some((cx, cy)) = queue.pop_front() {
         let here = far[at(cx, cy)];
         for (nx, ny) in [(cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)] {
-            if !(0..COLS).contains(&nx) || !(0..ROWS).contains(&ny) || screen(lands, nx, ny) {
+            if !room.contains_cell(nx, ny) || screen(lands, nx, ny) {
                 continue;
             }
             if far[at(nx, ny)] == u16::MAX {
@@ -150,10 +223,10 @@ pub fn waypoint(lands: &[Land], x: i32, y: i32, tx: i32, ty: i32) -> (i32, i32) 
             }
         }
     }
-    let (px, py) = cell_of(x, y);
+    let (px, py) = cell_of(room, x, y);
     let best = [(px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)]
         .into_iter()
-        .filter(|&(nx, ny)| (0..COLS).contains(&nx) && (0..ROWS).contains(&ny))
+        .filter(|&(nx, ny)| room.contains_cell(nx, ny))
         .filter(|&(nx, ny)| far[at(nx, ny)] != u16::MAX)
         .min_by_key(|&(nx, ny)| (far[at(nx, ny)], nx, ny));
     best.map_or((tx, ty), |(nx, ny)| center(nx, ny))
@@ -172,25 +245,25 @@ mod tests {
 
     #[test]
     fn straight_when_open() {
-        assert_eq!(waypoint(&[], 500, 5000, 8000, 5000), (8000, 5000));
+        assert_eq!(waypoint(Room::default(), &[], 500, 5000, 8000, 5000), (8000, 5000));
     }
 
     #[test]
     fn goes_round_a_screen() {
         let lands = wall();
-        assert!(screen_between(&lands, 500, 5000, 8000, 5000));
-        let (x, y) = waypoint(&lands, 2500, 5500, 8000, 5000);
-        let (cx, _) = cell_of(x, y);
+        assert!(screen_between(Room::default(), &lands, 500, 5000, 8000, 5000));
+        let (x, y) = waypoint(Room::default(), &lands, 2500, 5500, 8000, 5000);
+        let (cx, _) = cell_of(Room::default(), x, y);
         assert_ne!(cx, 3, "в ширму не идёт");
         // Шагая по точкам обхода, вредитель обходит стену и выходит к цели.
         let (mut px, mut py) = (2500, 5500);
         for _ in 0..40 {
-            let (wx, wy) = waypoint(&lands, px, py, 8000, 5000);
+            let (wx, wy) = waypoint(Room::default(), &lands, px, py, 8000, 5000);
             (px, py) = (wx, wy);
             if (px, py) == (8000, 5000) {
                 break;
             }
-            let (cx, cy) = cell_of(px, py);
+            let (cx, cy) = cell_of(Room::default(), px, py);
             assert!(!screen(&lands, cx, cy));
         }
         assert_eq!((px, py), (8000, 5000));
@@ -198,8 +271,8 @@ mod tests {
 
     #[test]
     fn nothing_on_the_work() {
-        assert!(!can_place(&[], 7, 4, 12));
-        assert!(!can_place(&[], 8, 5, 12));
-        assert!(can_place(&[], 6, 4, 12));
+        assert!(!can_place(Room::default(), &[], 7, 4, 12));
+        assert!(!can_place(Room::default(), &[], 8, 5, 12));
+        assert!(can_place(Room::default(), &[], 6, 4, 12));
     }
 }

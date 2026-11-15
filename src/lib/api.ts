@@ -1,21 +1,26 @@
 // src/lib/api.ts
 import { formOutcome, reportApiFailure } from '$lib/analytics';
 import type {
-    AdminDefenceTree,
     AdminDefenceWork,
     BalanceNumbers,
     BalancePreset,
     BalanceSaveResult,
     BalanceView,
+    BatchSummary,
     DefenceCommand,
     DefenceHome,
     DefenceChange,
     DefenceProbe,
     DefenceRun,
     DefenceSettings,
-    DefenceTree,
     DefenceWaveLog,
     Group,
+    PageStats,
+    ProtocolOneByOne,
+    ProtocolRecords,
+    ProtocolRecordsQuery,
+    ProtocolReport,
+    ProtocolRun,
 } from './defence/types';
 import type {
     FigurineListItem,
@@ -4307,9 +4312,11 @@ export const api = {
         wave: number,
         log: DefenceWaveLog,
         browser: { workHp: number; tick: number; won: boolean },
+        page?: PageStats,
     ): Promise<DefenceRun> {
         // Номер волны: повтор уже записанной волны сервер не переигрывает.
-        return runCall(sessionToken, `/battles/defence/runs/${runId}/wave`, { wave, log, browser });
+        // `page` — кадры и отпечатки состояния, только когда у партии включён протокол боя.
+        return runCall(sessionToken, `/battles/defence/runs/${runId}/wave`, page ? { wave, log, browser, page } : { wave, log, browser });
     },
 
     async abandonDefenceRun(sessionToken: string, runId: string): Promise<DefenceRun> {
@@ -4918,19 +4925,6 @@ export const api = {
         });
     },
 
-    async adminListDefenceTrees(): Promise<AdminDefenceTree[]> {
-        return webFetch('/admin/battles/defence/trees', { headers: authHeaders() });
-    },
-
-    /** `tree` null — вернуть черновик движка. */
-    async adminSaveDefenceTree(cardId: string, tree: DefenceTree | null): Promise<AdminDefenceTree[]> {
-        return webFetch('/admin/battles/defence/trees', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', ...authHeaders() },
-            body: JSON.stringify({ cardId, tree }),
-        });
-    },
-
     /** Проба ботом: средний отряд проходит волны без человека по зёрнам. */
     async adminDefenceProbe(req: { figurineId?: string; hard: boolean; level: number; seeds: number; squadSize?: number; balance?: BalanceNumbers; waves?: Group[][] }): Promise<DefenceProbe> {
         return webFetch('/admin/battles/defence/probe', {
@@ -4938,6 +4932,54 @@ export const api = {
             headers: { 'Content-Type': 'application/json', ...authHeaders() },
             body: JSON.stringify(req),
         });
+    },
+
+    /** Протокол боя: партии с записями и итогом последней проверки. */
+    async adminDefenceProtocolRuns(): Promise<ProtocolRun[]> {
+        return webFetch('/admin/battles/defence/protocol/runs', { headers: authHeaders() });
+    },
+
+    /** Проверить партию заново и вернуть находки. */
+    async adminDefenceProtocolReport(id: string): Promise<ProtocolReport> {
+        return webFetch(`/admin/battles/defence/protocol/runs/${encodeURIComponent(id)}/report`, { headers: authHeaders() });
+    },
+
+    /** Записи партии постранично: по волне, виду и шагам. */
+    async adminDefenceProtocolRecords(id: string, q: ProtocolRecordsQuery = {}): Promise<ProtocolRecords> {
+        const params = new URLSearchParams();
+        for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') params.set(k, String(v));
+        const qs = params.toString() ? `?${params}` : '';
+        return webFetch(`/admin/battles/defence/protocol/runs/${encodeURIComponent(id)}/records${qs}`, { headers: authHeaders() });
+    },
+
+    /** Записи партии одним файлом NDJSON (`defence-audit check` читает его же). */
+    async adminDefenceProtocolExport(id: string): Promise<Blob> {
+        const res = await fetch(`${webApiBase()}/admin/battles/defence/protocol/runs/${encodeURIComponent(id)}/export`, { headers: authHeaders() });
+        if (!res.ok) throw new ApiError(res.status, await res.text());
+        return res.blob();
+    },
+
+    /** Пакетный прогон бота с протоколом: сводка по партиям и улучшениям. */
+    async adminDefenceProtocolBatch(req: { games: number; from: number }): Promise<BatchSummary> {
+        return webFetch('/admin/battles/defence/protocol/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify(req),
+        });
+    },
+
+    /** Одна партия бота с разбором: показать отчёт, не играя самому. */
+    async adminDefenceProtocolBotRun(game: number): Promise<ProtocolReport> {
+        return webFetch('/admin/battles/defence/protocol/bot-run', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...authHeaders() },
+            body: JSON.stringify({ game }),
+        });
+    },
+
+    /** Проверка по одному: каждое улучшение, предмет, награда и усиление. */
+    async adminDefenceProtocolOneByOne(): Promise<ProtocolOneByOne> {
+        return webFetch('/admin/battles/defence/protocol/one-by-one', { method: 'POST', headers: authHeaders() });
     },
 
     /** Журнал правок «Обороны работы»: последние 200, новые первыми. */
@@ -5035,6 +5077,16 @@ export const api = {
             height: Number(data.height) || 0,
             hasAlpha: !!data.hasAlpha,
         };
+    },
+
+    /** Звук для пресета «Эффектов ударов»: путь на складе (`/static/audio/defence/…`). */
+    async adminUploadDefenceSound(file: File): Promise<{ path: string }> {
+        const form = new FormData();
+        form.append('file', file);
+        const res = await fetch(`${webApiBase()}/admin/battles/defence/sound`, { method: 'POST', headers: authHeaders(), body: form });
+        if (!res.ok) throw new ApiError(res.status, res.status === 400 ? 'Use an mp3, ogg or wav file up to 400 KB' : `Upload failed: ${res.status}`);
+        const data = await res.json();
+        return { path: String(data.url ?? '') };
     },
 
     async adminSaveBattleFrames(config: BattleFrames): Promise<BattleFrames> {

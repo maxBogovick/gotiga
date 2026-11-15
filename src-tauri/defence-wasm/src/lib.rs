@@ -18,6 +18,8 @@ struct Game {
     state: Option<State>,
     events: Vec<Event>,
     recorder: Recorder,
+    /// Отпечаток состояния каждую секунду волны, если у партии включён протокол боя.
+    digests: Vec<u64>,
     out: Vec<u8>,
 }
 
@@ -76,7 +78,6 @@ pub unsafe extern "C" fn load(ptr: *mut u8, len: usize) -> i32 {
     let Ok(state) = serde_json::from_slice::<State>(&bytes) else {
         return 0;
     };
-    let state = defence_core::fill_trees(state);
     GAME.with_borrow_mut(|g| {
         g.state = Some(state);
         g.events.clear();
@@ -94,6 +95,7 @@ pub extern "C" fn begin() {
             g.state = Some(next);
             g.events.extend(ev);
             g.recorder = Recorder::default();
+            g.digests.clear();
         }
     });
 }
@@ -130,15 +132,19 @@ pub unsafe extern "C" fn command(ptr: *mut u8, len: usize) -> usize {
 /// Возвращает номер фазы после шага: 0 — между волнами, 1 — волна идёт,
 /// 2 — выиграна, 3 — проиграна, -1 — партии нет.
 #[unsafe(no_mangle)]
-pub extern "C" fn tick(held: u32, pressed: u32, aim_x: i32, aim_y: i32, auto: u32) -> i32 {
+pub extern "C" fn tick(held: u32, pressed: u32, aim_x: i32, aim_y: i32, auto: u32, drop: u32) -> i32 {
     GAME.with_borrow_mut(|g| {
         let Some(s) = g.state.take() else { return -1 };
-        let input = Input { held: held as u8, pressed: pressed as u8, aim_x, aim_y, auto: auto != 0 };
+        let input = Input { held: held as u8, pressed: pressed as u8, aim_x, aim_y, auto: auto != 0, drop: drop as u8 };
         if s.phase == Phase::Fighting {
             g.recorder.note(s.tick + 1, &input);
         }
         let (next, ev) = defence_core::step(s, &input);
         let phase = next.phase as i32;
+        // Протокол боя: тот же отпечаток раз в секунду, что считает сервер при переигровке.
+        if next.trace && phase == Phase::Fighting as i32 && next.tick.is_multiple_of(defence_core::protocol::SNAPSHOT_EVERY) {
+            g.digests.push(defence_core::protocol::digest(&next));
+        }
         g.state = Some(next);
         g.events.extend(ev);
         phase
@@ -164,6 +170,16 @@ pub extern "C" fn events_json() -> usize {
     GAME.with_borrow_mut(|g| {
         let ev = std::mem::take(&mut g.events);
         let text = serde_json::to_string(&ev).unwrap_or_else(|_| "[]".to_owned());
+        write_out(g, text)
+    })
+}
+
+/// Отпечатки состояния по секундам волны (десятичные строки): пусто, пока протокол боя выключен.
+#[unsafe(no_mangle)]
+pub extern "C" fn digests_json() -> usize {
+    GAME.with_borrow_mut(|g| {
+        let list: Vec<String> = g.digests.iter().map(u64::to_string).collect();
+        let text = serde_json::to_string(&list).unwrap_or_else(|_| "[]".to_owned());
         write_out(g, text)
     })
 }
@@ -212,6 +228,12 @@ pub extern "C" fn upgrades_open_json(slot: u32) -> usize {
 #[unsafe(no_mangle)]
 pub extern "C" fn can_place(cx: i32, cy: i32) -> i32 {
     GAME.with_borrow(|g| g.state.as_ref().is_some_and(|s| defence_core::can_place(s, cx, cy)) as i32)
+}
+
+/// Сколько пыли даст продажа оружия `index` у карты `slot` (только для показа цены на кнопке).
+#[unsafe(no_mangle)]
+pub extern "C" fn weapon_value(slot: u32, index: u32) -> i32 {
+    GAME.with_borrow(|g| g.state.as_ref().map_or(0, |s| defence_core::weapons::sell_value(s, slot as u8, index as u8)))
 }
 
 #[unsafe(no_mangle)]

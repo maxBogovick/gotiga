@@ -2,12 +2,12 @@
 
 mod common;
 
-use common::{setup, setup_v2};
+use common::{setup, setup_races};
 use defence_core::condition::{Condition, ALL};
 use defence_core::*;
 
 fn endless(seed: u64, level: u8) -> Setup {
-    Setup { endless: true, ..setup_v2(seed, 3, level, false) }
+    Setup { endless: true, ..setup_races(seed, 3, level, false) }
 }
 
 #[test]
@@ -17,7 +17,7 @@ fn endless_has_thirty_waves_and_grows() {
     assert!(s.endless);
     let n = |w: &[waves::Group]| w.iter().map(|g| u32::from(g.count)).sum::<u32>();
     assert!(n(&s.plan[29]) > n(&s.plan[9]));
-    let normal = new_game(&setup_v2(1, 3, 10, false));
+    let normal = new_game(&setup_races(1, 3, 10, false));
     assert_eq!(normal.waves, 10);
     assert!(!normal.endless);
 }
@@ -41,12 +41,12 @@ fn the_trial_is_never_endless() {
 }
 
 fn with(c: Condition) -> State {
-    new_game(&Setup { condition: Some(c), ..setup_v2(2, 3, 10, false) })
+    new_game(&Setup { condition: Some(c), ..setup_races(2, 3, 10, false) })
 }
 
 #[test]
 fn every_condition_changes_the_game_it_says() {
-    let plain = new_game(&setup_v2(2, 3, 10, false));
+    let plain = new_game(&setup_races(2, 3, 10, false));
     let mice = |s: &State| s.plan.iter().flatten().filter(|g| g.kind == PestKind::Mouse).map(|g| u32::from(g.count)).sum::<u32>();
     let all = |s: &State| s.plan.iter().flatten().map(|g| u32::from(g.count)).sum::<u32>();
 
@@ -109,14 +109,14 @@ fn bot_matrix() {
     };
     for (level, size) in [(1u8, 3usize), (10, 3), (10, 1)] {
         println!("\nуровень {level}, карт {size}");
-        let (w, avg, deep) = run(&|s| Setup { endless: true, ..setup_v2(s, size, level, false) });
+        let (w, avg, deep) = run(&|s| Setup { endless: true, ..setup_races(s, size, level, false) });
         println!("  бесконечные: побед {w}, в среднем волн {avg:.1}, дальше всех {deep}");
-        let (w, avg, deep) = run(&|s| Setup { endless: true, hard: true, ..setup_v2(s, size, level, true) });
+        let (w, avg, deep) = run(&|s| Setup { endless: true, hard: true, ..setup_races(s, size, level, true) });
         println!("  бесконечные + тяжёлый: побед {w}, в среднем волн {avg:.1}, дальше всех {deep}");
-        let (w, avg, _) = run(&|s| setup_v2(s, size, level, false));
+        let (w, avg, _) = run(&|s| setup_races(s, size, level, false));
         println!("  без условия: побед {w}, в среднем волн {avg:.1}");
         for c in ALL {
-            let (w, avg, _) = run(&|s| Setup { condition: Some(c), ..setup_v2(s, size, level, false) });
+            let (w, avg, _) = run(&|s| Setup { condition: Some(c), ..setup_races(s, size, level, false) });
             println!("  {c:?}: побед {w}, в среднем волн {avg:.1}");
         }
     }

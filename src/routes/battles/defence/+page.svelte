@@ -20,16 +20,23 @@
   import { interact } from '$lib/analytics';
   import { matchChrome } from '$lib/stores/match-chrome.svelte';
   import { soundOn, setSound } from '$lib/sfx';
+  import { FX_LEVELS } from '$lib/defence/fx';
+  import { CAM_ORDER } from '$lib/defence/camera';
+  import { ALL_TRACKS } from '$lib/music-tracks';
+  import MusicVolume from '$lib/defence/ui/MusicVolume.svelte';
   import '$lib/defence/ui/shared.css';
   import WaxSeal from '$lib/components/WaxSeal.svelte';
   import BattleWindow from '$lib/components/BattleWindow.svelte';
-  import DefenceChoose from '$lib/defence/ui/DefenceChoose.svelte';
+  import DefenceWizard from '$lib/defence/ui/wizard/DefenceWizard.svelte';
   import DefencePrep from '$lib/defence/ui/DefencePrep.svelte';
   import DefenceWaveEnd from '$lib/defence/ui/DefenceWaveEnd.svelte';
   import LifeBar from '$lib/defence/ui/LifeBar.svelte';
   import DefenceSummary from '$lib/defence/ui/DefenceSummary.svelte';
-  import { ACTION_KEY, LAND_KEY, PEST_KEY, SIDE_KEY, cardTitle, hpColor, itemKey } from '$lib/defence/ui/view';
-  import { DefenceSession } from '$lib/defence/session.svelte';
+  import { TIER_COLOR, tierOf } from '$lib/defence/weaponfx';
+  import { ACTION_KEY, LAND_KEY, PEST_KEY, SIDE_KEY, TIER_KEY, cardTitle, hpColor, itemKey, weaponKey } from '$lib/defence/ui/view';
+  import { DefenceSession, WIZARD_STEPS, type WizardStep } from '$lib/defence/session.svelte';
+  import { page } from '$app/state';
+  import { goto } from '$app/navigation';
   import { DefenceField } from '$lib/defence/field.svelte';
   import type { Unlock } from '$lib/defence/engine';
   
@@ -52,6 +59,15 @@
     range: $t('defenceRange'),
     boss: $t('defencePestSunBoss'),
     quench: $t('defenceQuenchHere'),
+    wave: $t('defenceWave'),
+    pests: $t('defenceBannerPests'),
+    special: $t('defenceSpecial'),
+    specialReady: $t('defenceSpecialReady'),
+    boostBar: $t('defenceBoostBar'),
+    eventSwarm: $t('defenceEventSwarm'),
+    eventDraft: $t('defenceEventDraft'),
+    eventRush: $t('defenceEventRush'),
+    eventIn: $t('defenceEventIn'),
   });
 
   onMount(() => {
@@ -68,12 +84,68 @@
   $effect(() => s.syncWave());
   $effect(() => field.watchSize());
 
+  // Шаг мастера живёт в адресе (`?step=`): кнопка «Назад» браузера идёт на прошлый шаг.
+  const asked = $derived(page.url.searchParams.get('step'));
+  $effect(() => {
+    if (s.loading) return;
+    const want = (WIZARD_STEPS as string[]).includes(asked ?? '') ? (asked as WizardStep) : null;
+    // Пока есть открытая партия и игрок не выбрал новую, первым стоит «Продолжить или начать новую».
+    const step: WizardStep = s.openRun && !s.freshChosen ? 'resume' : (want ?? 'mode');
+    if (s.step !== step) s.step = step;
+  });
+  function goStep(step: WizardStep) {
+    const url = new URL(location.href);
+    url.searchParams.set('step', step);
+    void goto(url.pathname + url.search, { noScroll: true, keepFocus: true });
+  }
+  $effect(() => {
+    if (s.screen === 'choose') field.musicOff();
+  });
+
+  // Подсказка у галочки окна усиления: наведение, фокус или нажатие показывают, как будет выглядеть окно.
+  let boostHint = $state(false);
+  // Галочку только что нажали: подсказка говорит о новом состоянии, а не о том, что будет, если включить.
+  let boostToggled = $state(false);
+  let boostHintTimer = 0;
+  function showBoostHint() {
+    boostHint = true;
+    boostToggled = true;
+    clearTimeout(boostHintTimer);
+    boostHintTimer = window.setTimeout(() => { boostHint = false; boostToggled = false; }, 4000);
+  }
+  function hideBoostHint() {
+    boostHint = false;
+    boostToggled = false;
+    clearTimeout(boostHintTimer);
+  }
+  const BOOST_KEY = {
+    damage: 'defenceBoostDamage', armor: 'defenceBoostArmor', speed: 'defenceBoostSpeed', reach: 'defenceBoostReach',
+    quicker: 'defenceBoostQuicker', greed: 'defenceBoostGreed', mending: 'defenceBoostMending', charge: 'defenceBoostCharge',
+  } as const;
+  const BOOST_TEXT_KEY = {
+    damage: 'defenceBoostDamageText', armor: 'defenceBoostArmorText', speed: 'defenceBoostSpeedText', reach: 'defenceBoostReachText',
+    quicker: 'defenceBoostQuickerText', greed: 'defenceBoostGreedText', mending: 'defenceBoostMendingText', charge: 'defenceBoostChargeText',
+  } as const;
+
+  const CAM_KEY = { far: 'defenceCamFar', mid: 'defenceCamMid', near: 'defenceCamNear' } as const;
+  const FX_NAME = { min: 'defenceFxMin', norm: 'defenceFxNorm', full: 'defenceFxFull' } as const;
+
+  function cycleTrack() {
+    const i = ALL_TRACKS.findIndex((x) => x.id === field.musicTrack);
+    field.setMusicTrack(ALL_TRACKS[(i + 1) % ALL_TRACKS.length].id);
+  }
+
+  function cycleFx() {
+    field.setFxLevel(FX_LEVELS[(FX_LEVELS.indexOf(field.fxLevel) + 1) % FX_LEVELS.length]);
+  }
+
   function toggleSound() {
     sound = !sound;
     setSound(sound);
   }
 
   function unlockName(u: Unlock) {
+    if (u.kind === 'weapon') return $t(weaponKey(u.key));
     return u.kind === 'land' ? $t(LAND_KEY[u.key]) : $t(itemKey(u.key));
   }
 
@@ -89,31 +161,7 @@
 <svelte:window onkeydown={field.onKeyDown} onkeyup={field.onKeyUp} onblur={field.onBlur} />
 
 {#if s.screen === 'choose'}
-  <DefenceChoose
-    home={s.home}
-    loading={s.loading}
-    fault={s.fault}
-    guest={s.guest}
-    works={s.works}
-    chosen={s.chosen}
-    guestCards={s.guestCards}
-    ownCards={s.ownCards}
-    frames={s.frames}
-    picked={s.picked}
-    squadSize={s.squadSize}
-    onsize={s.setSquadSize}
-    busy={s.busy}
-    runOpen={s.runOpen}
-    {loginHref}
-    levelOf={s.levelOf}
-    bind:workId={s.workId}
-    bind:endless={s.endless}
-    bind:condition={s.condition}
-    bind:hard={s.hard}
-    ontoggle={s.toggle}
-    onstart={s.startGame}
-    onresume={s.resume}
-  />
+  <DefenceWizard {s} {loginHref} go={goStep} />
 {:else if s.game && s.run}
   <main class="play defence">
     <header class="bar">
@@ -128,15 +176,22 @@
       </span>
       <span class="segs" aria-hidden="true">
         {#each { length: s.game.waves } as _, i (i)}
-          <i class:done={i < s.game.wave} class:now={i === s.game.wave && !s.between} class:boss={(i + 1) % 5 === 0}></i>
+          <i class:done={i < s.game.wave} class:now={i === s.game.wave && !s.between} class:boss={(i + 1) % (s.game.bossEvery || 5) === 0}></i>
         {/each}
       </span>
-      {#if s.fighting}
+      {#if s.fighting && s.run.hard && s.game.waveEnd}
+        <!-- часы харда над полем -->
+      {:else if s.fighting}
         <span class="pestsleft">{$t('defencePestsLeft').replace('{n}', String(s.pestsLeft)).replace('{total}', String(s.waveTotal))}</span>
       {/if}
       <span class="workname">{runWorkTitle}</span>
-      <span class="dust">{$t('defenceDust')}: <strong>{s.game.dust}</strong></span>
+      <span class="dust">{$t('defenceDust')}: <strong data-dust>{s.game.dust}</strong></span>
       <button type="button" class="tool" aria-pressed={sound} onclick={toggleSound}>{$t('defenceSound')}: {sound ? $t('defenceOn') : $t('defenceOffWord')}</button>
+      <button type="button" class="tool" onclick={cycleTrack}>{$t('defenceMusic')}: {$t((ALL_TRACKS.find((x) => x.id === field.musicTrack)?.nameKey ?? 'defenceMusic') as TranslationKey)}</button>
+      <MusicVolume />
+      <button type="button" class="tool" onclick={cycleFx}>{$t('defenceFx')}: {$t(FX_NAME[field.fxLevel])}</button>
+      <button type="button" class="tool" onclick={() => field.setCamMode(CAM_ORDER[(CAM_ORDER.indexOf(field.camMode) + 1) % CAM_ORDER.length])}>{$t('defenceCam')}: {$t(CAM_KEY[field.camMode])}</button>
+      <button type="button" class="tool" title={$t(s.shotControl === 'auto' ? 'defenceShotAutoText' : 'defenceShotSelfText')} onclick={() => s.setShotControl(s.shotControl === 'auto' ? 'self' : 'auto')}>{$t('defenceShot')}: {$t(s.shotControl === 'auto' ? 'defenceShotAuto' : 'defenceShotSelf')}</button>
       {#if s.fighting}
         <button type="button" class="tool" onclick={() => field.setPaused(!s.paused)}>{s.paused ? $t('defenceResume') : $t('defencePause')}</button>
       {/if}
@@ -146,8 +201,18 @@
       <p class="noticebar" role="status">{s.notice}</p>
     {/if}
 
+    <div class="arena">
     <div class="timeline" inert={s.covered} aria-label={$t('defenceComing')}>
-      {#if s.fighting && (s.ribbon.length || s.bossComing)}
+      {#if s.fighting && s.run.hard}
+        <!-- Хард: у групп нет входа и очереди, видно только, когда выйдет босс. -->
+        {#if s.bossComing}
+          <ol>
+            <li class="cat">
+              <span class="what"><b>{$t('defencePestSunBoss')}</b><small>{$t('defenceHardBossIn').replace('{n}', String(s.hardBossSeconds))}</small></span>
+            </li>
+          </ol>
+        {/if}
+      {:else if s.fighting && (s.ribbon.length || s.bossComing)}
         <ol>
           {#each s.ribbon.slice(0, RIBBON_SHOWN) as g, i (g.side + g.kind + g.at)}
             {@const left = Math.max(0, Math.ceil((g.at - s.game.tick) / (s.engine?.stepsPerSecond ?? 30)))}
@@ -170,7 +235,7 @@
     </div>
 
     <div class="stage" inert={s.covered}>
-    <div class="room" bind:this={field.box}>
+    <div class="room" bind:this={field.box} style:--cols={s.game?.room?.cols ?? 16} style:--rows={s.game?.room?.rows ?? 10}>
       <canvas
         bind:this={field.canvas}
         tabindex="0"
@@ -181,6 +246,12 @@
         onclick={field.onCanvasClick}
         onkeydown={field.onCanvasKey}
       ></canvas>
+
+      {#if s.hardClock}
+        <div class="hardclock {s.hardClock.tone}" role="timer" aria-label={$t('defenceHardTimer').replace('{n}', String(s.hardSecondsLeft))}>
+          {s.hardClock.boss ? $t('defenceHardBossHold') : s.hardClock.text}
+        </div>
+      {/if}
 
       {#if s.placing}
         <div class="placebar" role="status">
@@ -226,6 +297,7 @@
             <p>{$t('defenceLostText').replace('{n}', String(s.game.wave)).replace('{total}', String(s.game.waves))}</p>
           {/if}
           {#if s.run.paidDust != null && !s.run.guest}
+            {#if s.game.ratings?.length}<p class="paid">{$t('defenceStarsTotal').replace('{n}', String(s.game.ratings.reduce((a, b) => a + b, 0)))}</p>{/if}
             <p class="paid">{$t('defencePaid').replace('{n}', String(s.run.paidDust))}{#if s.run.paidDust < s.game.dust}{$t('defencePaidCapped').replace('{n}', String(s.home?.dailyDustCap ?? 0))}{/if}</p>
           {/if}
           {#each s.levelNotes as line (line)}<p class="gain">{line}</p>{/each}
@@ -238,16 +310,84 @@
         </BattleWindow>
       {/if}
 
+      {#if s.fighting && !s.saving && s.game?.squad[s.game.control]?.weapons?.length}
+        <div class="armsbar" role="group" aria-label={$t('defenceArmsBar')}>
+          {#each s.game.squad[s.game.control].weapons ?? [] as w, i (i)}
+            {@const tier = tierOf(w.kind)}
+            <button
+              type="button"
+              class="armsbtn"
+              style:border-color={TIER_COLOR[tier]}
+              disabled={!!w.bought}
+              title={`${$t(TIER_KEY[tier])} · ${$t('defenceArmsLevel').replace('{n}', String(w.level))}`}
+              aria-label={$t('defenceArmsDropTitle').replace('{name}', $t(weaponKey(w.kind)))}
+              onclick={() => field.dropWeapon(i)}
+            >
+              <span class="armsname">{$t(weaponKey(w.kind))}</span>
+              <span class="armsmeta">{'●'.repeat(w.level)} {w.bought ? '∞' : w.charges}</span>
+              {#if !w.bought}<kbd>R</kbd>{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
       {#if s.fighting && !s.saving && s.tip}
         <p class="tip" role="status">
-          <b>{s.tip === 'mirror' ? $t('defenceTipMirrorTitle') : $t('defenceTipFireTitle')}</b>
-          {s.tip === 'mirror' ? $t('defenceTipMirror') : (s.game?.squad.length ?? 0) === 1 ? $t('defenceTipFireSolo') : $t('defenceTipFire')}
+          <b>{s.tip === 'mirror' ? $t('defenceTipMirrorTitle') : s.tip === 'arms' ? $t('defenceTipArmsTitle') : $t('defenceTipFireTitle')}</b>
+          {s.tip === 'mirror' ? $t('defenceTipMirror') : s.tip === 'arms' ? $t('defenceTipArms') : (s.game?.squad.length ?? 0) === 1 ? $t('defenceTipFireSolo') : $t('defenceTipFire')}
         </p>
+      {/if}
+
+      {#if s.fighting && !s.saving && s.game?.boostOffer?.length && !s.boostOpen}
+        <button type="button" class="boostbadge" onclick={s.openBoost}>
+          <kbd>E</kbd>
+          {$t('defenceBoostReady')}{#if s.game.boostQueued} ×{s.game.boostQueued + 1}{/if}
+        </button>
+      {/if}
+
+      {#if s.fighting && !s.saving && s.game?.boostOffer?.length && s.boostOpen}
+        <div class="boosts" class:strip={s.boostShownAsStrip} role="dialog" aria-label={$t('defenceBoostTitle')}>
+          <h3>{$t('defenceBoostTitle')}</h3>
+          <p>{$t('defenceBoostSub')}</p>
+          <div class="bcards">
+            {#each s.game.boostOffer as b, i (b)}
+              <button type="button" class="bcard" onclick={() => field.pickBoost(i)}>
+                <kbd>{i + 1}</kbd>
+                <strong>{$t(BOOST_KEY[b])}</strong>
+                <span>{$t(BOOST_TEXT_KEY[b])}</span>
+              </button>
+            {/each}
+          </div>
+          <div class="bstripwrap" onmouseenter={() => (boostHint = true)} onmouseleave={hideBoostHint} role="group">
+            <label class="bstrip">
+              <input
+                type="checkbox"
+                checked={s.boostStrip}
+                onfocus={() => (boostHint = true)}
+                onblur={hideBoostHint}
+                onchange={(e) => { s.setBoostStrip(e.currentTarget.checked); showBoostHint(); }}
+              />
+              {$t('defenceBoostStrip')}
+            </label>
+            {#if boostHint}
+              <div class="bpreview" role="status">
+                <b>{s.boostStrip ? $t('defenceBoostPreviewOn') : boostToggled ? $t('defenceBoostPreviewOff') : $t('defenceBoostPreviewIf')}</b>
+                <div class="mock" class:compact={s.boostStrip || !boostToggled} aria-hidden="true">
+                  <i></i><i></i><i></i>
+                </div>
+                <span>{s.boostStrip || !boostToggled ? $t('defenceBoostPreviewCompact') : $t('defenceBoostPreviewFull')}</span>
+              </div>
+            {/if}
+          </div>
+        </div>
       {/if}
 
       {#if s.fighting && !s.saving && s.showHints}
         <ul class="keyhints">
           <li>{$t('defenceHintMove')}</li>
+          <li>{$t('defenceHintDust')}</li>
+          <li>{$t('defenceHintSpecial')}</li>
+          <li>{$t('defenceHintBoost')}</li>
           {#if (s.game?.squad.length ?? 0) > 1}<li>{$t('defenceHintSwitch')}</li>{/if}
           <li>{$t('defenceHintPause')}</li>
         </ul>
@@ -283,8 +423,11 @@
         {/each}
       </ol>
     {/if}
+    </div>
     {#if s.between && (s.game.wave === 0 || s.prep) && !s.placing && s.run.status === 'active'}
       <DefencePrep
+        workImageSrc={field.workImageSrc}
+        markSeed={field.markSeed}
         game={s.game}
         run={s.run}
         catalog={s.catalog}
@@ -298,17 +441,13 @@
         giveUpArmed={s.giveUpArmed}
         levelOf={s.levelOf}
         bind:tab={s.tab}
-        bind:treeSlot={s.treeSlot}
-        bind:treeStep={s.treeStep}
+        bind:upgradeSlot={s.upgradeSlot}
         bind:replacing={s.replacing}
         onback={() => (s.prep = false)}
         onleave={s.toChoose}
         onnext={s.beginWave}
         ongiveup={s.giveUp}
         onbuy={s.buy}
-        onupgrade={s.upgrade}
-        onboost={s.boost}
-        onfinish={s.finish}
         onretake={s.retake}
         onmore={s.moreOptions}
         onremove={s.removeOption}
@@ -317,7 +456,9 @@
         onfreeup={s.freeUp}
         ontakeup={s.takeUp}
         onmoreups={s.moreUps}
+        onremoveup={s.removeUp}
         upgradesOpen={s.upgradesOpen}
+        weaponValue={s.weaponValue}
         onplace={s.startPlacing}
         onsend={(cmd) => void s.send(cmd)}
         onreplace={s.replaceWith}
@@ -328,8 +469,10 @@
       <DefenceWaveEnd
         game={s.game}
         summary={s.summary}
+        rating={s.lastRating}
         levelNotes={s.levelNotes}
         workImageSrc={field.workImageSrc}
+        markSeed={field.markSeed}
         workTitle={runWorkTitle}
         squadCards={s.squadCards}
         busy={s.busy}
@@ -347,6 +490,15 @@
 {/if}
 
 <style>
+  /* Счёт пыли подпрыгивает, когда до него долетает пылинка с поля. */
+  .dust strong {
+    display: inline-block;
+    transition: transform 0.15s ease-out, color 0.15s;
+  }
+  .dust :global(strong.bump) {
+    transform: scale(1.4);
+    color: #c65f3c;
+  }
 /* ── Партия ────────────────────────────────────────────────────────── */
 .play {
     position: fixed;
@@ -395,13 +547,13 @@
     white-space: nowrap;
   }
 .tool {
-    padding: 0.2rem 0.7rem;
+    padding: 0.15rem 0.55rem;
     border: 1px solid #d8c6b1;
     border-radius: 0.4rem;
     background: #fffaf2;
     color: #34251c;
     font: inherit;
-    font-size: 0.82rem;
+    font-size: 0.78rem;
     white-space: nowrap;
     cursor: pointer;
   }
@@ -413,6 +565,54 @@
     font-size: 0.85rem;
     color: #6f3b24;
   }
+/* Узкий экран: расписание, поле и карты друг под другом. Широкий: слева колонка
+     с расписанием и картами, поле справа на всю высоту. */
+.arena {
+    display: contents;
+  }
+@media (min-width: 62rem) and (min-height: 34rem) {
+  .arena {
+          display: grid;
+          grid-template-columns: 13rem minmax(0, 1fr);
+          grid-template-rows: auto auto 1fr;
+          column-gap: 0.7rem;
+          flex: 1;
+          min-height: 0;
+          width: 100%;
+          max-width: 120rem;
+        }
+  .arena .timeline {
+          grid-column: 1;
+          grid-row: 1;
+          min-height: 0;
+          align-items: flex-start;
+        }
+  .arena .timeline ol {
+          flex-direction: column;
+          gap: 0.25rem;
+          width: 100%;
+        }
+  .arena .timeline li {
+          padding: 0.2rem 0.5rem 0.2rem 0.35rem;
+        }
+  .arena .stage {
+          grid-column: 2;
+          grid-row: 1 / -1;
+        }
+  .arena .hand {
+          grid-column: 1;
+          grid-row: 2;
+          flex-direction: column;
+          align-self: start;
+          gap: 0.45rem;
+          padding: 0.5rem 0 0;
+          overflow-y: auto;
+        }
+  .arena .hand li {
+          flex: none;
+          max-width: none;
+        }
+}
 /* Сцена занимает всё, что осталось от высоты, и комната вписывается в неё
      целиком: расчёта по высоте окна нет. */
 .stage {
@@ -424,10 +624,42 @@
     align-items: center;
     justify-content: center;
   }
+.hardclock {
+    position: absolute;
+    top: 0.5rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    padding: 0.1rem 0.9rem;
+    border-radius: 0.5rem;
+    background: rgba(248, 241, 231, 0.82);
+    border: 1px solid #d8c6b1;
+    font-family: Georgia, 'Fraunces', serif;
+    font-size: clamp(1.4rem, 4cqw, 2.4rem);
+    font-variant-numeric: tabular-nums;
+    color: #34251c;
+    pointer-events: none;
+    transition: color 0.4s, border-color 0.4s;
+  }
+.hardclock.warn {
+    color: #b07a14;
+    border-color: #c99a2e;
+  }
+.hardclock.last {
+    color: #b0392b;
+    border-color: #b0392b;
+    animation: hardclock-pulse 1s ease-in-out infinite;
+  }
+@keyframes hardclock-pulse {
+    50% { transform: translateX(-50%) scale(1.1); }
+  }
+@media (prefers-reduced-motion: reduce) {
+    .hardclock.last { animation: none; }
+  }
 .room {
     position: relative;
-    width: min(100cqw, 160cqh);
-    aspect-ratio: 16 / 10;
+    width: min(100cqw, calc(100cqh * var(--cols, 16) / var(--rows, 10)));
+    aspect-ratio: var(--cols, 16) / var(--rows, 10);
     border: 1px solid #d8c6b1;
   }
 canvas {
@@ -454,6 +686,11 @@ canvas:focus-visible {
     background: #f8f1e7;
     border: 1px solid #6f3b24;
     font-size: 0.85rem;
+  }
+@keyframes hints-fade {
+    to {
+      opacity: 0;
+    }
   }
 @keyframes take-in {
     from {
@@ -604,10 +841,10 @@ canvas:focus-visible {
 /* Отряд под комнатой: фото фигурки, здоровье цветом, способности. */
 .hand {
     display: flex;
-    gap: 0.7rem;
+    gap: 0.6rem;
     justify-content: center;
     margin: 0;
-    padding: 0.5rem 0 0;
+    padding: 0.35rem 0 0;
     list-style: none;
   }
 .hand li {
@@ -638,9 +875,9 @@ canvas:focus-visible {
 /* Фото целиком в квадрате слева, справа роль, имя и здоровье. */
 .hphoto {
     display: grid;
-    grid-template-columns: 6.4rem 1fr;
-    gap: 0.6rem;
-    padding: 0.5rem;
+    grid-template-columns: 3.6rem 1fr;
+    gap: 0.5rem;
+    padding: 0.3rem;
     align-items: stretch;
   }
 .pic {
@@ -680,7 +917,7 @@ canvas:focus-visible {
 .hname {
     color: #34251c;
     font-family: Georgia, 'Fraunces', serif;
-    font-size: 1.05rem;
+    font-size: 0.95rem;
     line-height: 1.1;
   }
 /* Полоса здоровья: цвет зависит от доли, за ней светлый след недавнего урона. */
@@ -700,7 +937,7 @@ canvas:focus-visible {
     align-items: center;
     justify-content: center;
     min-width: 0;
-    padding: 0.28rem 0.2rem;
+    padding: 0.2rem 0.2rem;
     background: #fffaf2;
     font-size: 0.66rem;
   }
@@ -738,7 +975,205 @@ kbd {
     white-space: nowrap;
     text-overflow: ellipsis;
   }
-.tip {
+.boosts {
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    padding: 1rem;
+    background: rgba(40, 28, 20, 0.6);
+    color: #f8f1e7;
+  }
+.boosts.strip {
+    inset: auto 0 0 0;
+    padding: 0.5rem 0.8rem 0.6rem;
+    gap: 0.25rem;
+    background: rgba(40, 28, 20, 0.88);
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+.boosts.strip h3 { font-size: 1rem; }
+.boosts.strip p { display: none; }
+.boosts.strip .bcards { flex-wrap: nowrap; gap: 0.5rem; }
+.boosts.strip .bcard { width: 11rem; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.4rem; padding: 0.4rem 0.6rem 0.4rem 1.6rem; }
+.boosts.strip .bcard kbd { top: 0.45rem; left: 0.5rem; }
+.boosts.strip .bcard span { font-size: 0.72rem; flex-basis: 100%; }
+.bstripwrap { position: relative; margin-top: 0.5rem; }
+.boosts.strip .bstripwrap { margin-top: 0; }
+.bpreview {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 0.5rem);
+    transform: translateX(-50%);
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    width: 14rem;
+    padding: 0.6rem 0.7rem;
+    border: 2px solid #c65f3c;
+    border-radius: 0.6rem;
+    background: #fffaf2;
+    color: #34251c;
+    font-size: 0.78rem;
+    text-align: center;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  }
+.bpreview b { font-size: 0.8rem; }
+.mock {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 10;
+    border: 1px solid #d8c6b1;
+    border-radius: 0.3rem;
+    background: linear-gradient(#efe3d0, #e4d4bb);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+  }
+.mock::before { content: ''; position: absolute; inset: 0; background: rgba(40, 28, 20, 0.6); }
+.mock i { position: relative; width: 22%; height: 38%; border: 1.5px solid #c65f3c; border-radius: 0.2rem; background: #fffaf2; }
+.mock.compact::before { inset: auto 0 0 0; height: 40%; background: rgba(40, 28, 20, 0.88); }
+.mock.compact { align-items: flex-end; padding-bottom: 0.2rem; }
+.mock.compact i { height: 26%; }
+.bstrip {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    color: #e6d8c6;
+    cursor: pointer;
+  }
+.boosts.strip .bstrip { margin-top: 0; }
+.boosts h3 {
+    margin: 0;
+    font-family: Georgia, 'Fraunces', serif;
+    font-size: 1.4rem;
+    color: #f8f1e7;
+  }
+.boosts p {
+    margin: 0 0 0.6rem;
+    font-size: 0.85rem;
+    color: #e6d8c6;
+  }
+.bcards {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.7rem;
+  }
+.bcard {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    width: 9.5rem;
+    padding: 1.4rem 0.8rem 0.8rem;
+    border: 2px solid #c65f3c;
+    border-radius: 0.7rem;
+    background: #fffaf2;
+    color: #34251c;
+    text-align: left;
+    cursor: pointer;
+  }
+.bcard:hover,
+.bcard:focus-visible {
+    background: #fff;
+    outline: 3px solid #c65f3c;
+    outline-offset: 2px;
+  }
+.bcard kbd {
+    position: absolute;
+    top: 0.4rem;
+    left: 0.6rem;
+    font: 700 0.75rem Inter, system-ui, sans-serif;
+    color: #7a6556;
+  }
+.bcard strong {
+    font-size: 1rem;
+    line-height: 1.2;
+    color: #34251c;
+  }
+.bcard span {
+    font-size: 0.8rem;
+    line-height: 1.3;
+    color: #6f3b24;
+  }
+.boostbadge {
+    position: absolute;
+    top: 0.8rem;
+    left: 50%;
+    z-index: 3;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.9rem;
+    border: 2px solid #c65f3c;
+    border-radius: 999px;
+    background: #fffaf2;
+    color: #34251c;
+    font: 600 0.9rem Inter, system-ui, sans-serif;
+    cursor: pointer;
+    animation: boostpulse 1.6s ease-in-out infinite;
+  }
+.boostbadge kbd {
+    font: 700 0.75rem Inter, system-ui, sans-serif;
+    padding: 0 0.35rem;
+    border: 1px solid #c65f3c;
+    border-radius: 0.3rem;
+    color: #6f3b24;
+  }
+@keyframes boostpulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(198, 95, 60, 0.5); }
+    50% { box-shadow: 0 0 0 8px rgba(198, 95, 60, 0); }
+  }
+@media (prefers-reduced-motion: reduce) {
+    .boostbadge { animation: none; }
+  }
+.armsbar {
+    position: absolute;
+    top: 0.6rem;
+    right: 0.6rem;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    align-items: flex-end;
+  }
+  .armsbtn {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    padding: 0.25rem 0.55rem;
+    border: 3px solid #a8794a;
+    border-radius: 0.6rem;
+    background: rgba(255, 250, 242, 0.94);
+    color: #34251c;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  .armsbtn:disabled {
+    cursor: default;
+    opacity: 0.9;
+  }
+  .armsname {
+    font-weight: 700;
+  }
+  .armsmeta {
+    color: #6f3b24;
+    font-variant-numeric: tabular-nums;
+  }
+  .tip {
     position: absolute;
     left: 50%;
     bottom: 0.8rem;
@@ -762,16 +1197,19 @@ kbd {
   }
 .keyhints {
     position: absolute;
-    right: 0.6rem;
-    bottom: 0.6rem;
+    left: 0.6rem;
+    top: 0.6rem;
     z-index: 2;
     margin: 0;
-    padding: 0.4rem 0.7rem;
+    pointer-events: none;
+    opacity: 0.7;
+    animation: hints-fade 1s ease-in 14s forwards;
+    padding: 0.3rem 0.6rem;
     list-style: none;
     border: 1px solid #d8c6b1;
     border-radius: 0.6rem;
     background: rgba(255, 250, 242, 0.92);
-    font-size: 0.75rem;
+    font-size: 0.7rem;
     color: #6f3b24;
   }
 /* Подготовка к волне: весь экран, три колонки. */

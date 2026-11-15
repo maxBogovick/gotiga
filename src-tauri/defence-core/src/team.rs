@@ -1,6 +1,4 @@
-//! Связи внутри отряда и с работой (план роста, этап 5): бонусы за состав и
-//! ступень «Против опасных работе». Работает только у отряда с картой дерева
-//! версии 2, поэтому прежние партии не меняются.
+//! Связи внутри отряда (план роста, этап 5): бонусы за состав.
 //!
 //! Бонус считается по показателям карт (раса, дальность, глаголы), а не по
 //! состоянию боя: он один на всю партию, пока состав не поменяли («Замена
@@ -11,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::balance::Balance;
 use crate::card::{self, CardStats};
-use crate::{Action, Material, PestKind};
+use crate::Action;
 
 /// Бонус за состав. Список закрыт.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,10 +116,4 @@ pub fn team_of(slot: u8, bonuses: &[Active], b: &Balance) -> Team {
         t.cut += e.cut;
     }
     t
-}
-
-/// Вредители, которым этот материал работы особенно подвержен (урон по работе
-/// выше обычного): по ним бьёт ступень «Против опасных работе».
-pub fn dangerous(kind: PestKind, material: Material, b: &Balance) -> bool {
-    b.against(kind, material) > 100
 }

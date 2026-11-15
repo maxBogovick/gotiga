@@ -19,9 +19,9 @@ export const NORMAL_SPEED = 100;
 export const STEPS = 30;
 /** Шагов между вредителями одной группы (`waves::GAP`). */
 export const GAP = 12;
-export const KINDS: PestKind[] = ['mouse', 'moth', 'damp', 'sunbeam', 'cat'];
+export const KINDS: PestKind[] = ['mouse', 'thief', 'alpha', 'moth', 'queen', 'damp', 'sunbeam', 'cat'];
 export const SIDES: Side[] = ['top', 'right', 'bottom', 'left'];
-export const COLORS: Record<string, string> = { mouse: '#7a6a5c', moth: '#9c7fb3', damp: '#4f7f9f', sunbeam: '#c98f1f', cat: '#c65f3c' };
+export const COLORS: Record<string, string> = { mouse: '#7a6a5c', moth: '#9c7fb3', damp: '#4f7f9f', sunbeam: '#c98f1f', cat: '#c65f3c', thief: '#a2662f', alpha: '#4a2f5e', queen: '#d19a1f' };
 
 export type Item = Group & { id: number };
 export type Wave = { id: number; groups: Item[] };

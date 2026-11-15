@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{setup, setup_v2};
+use common::{setup, setup_races};
 use defence_core::*;
 
 /// Партия бота до конца; возвращает конечное состояние и сумму урона работе по отчёту бота.
@@ -38,7 +38,7 @@ fn work_damage_matches_the_events() {
 
 #[test]
 fn every_card_is_counted() {
-    let (s, _) = played(&setup_v2(3, 3, 10, false));
+    let (s, _) = played(&setup_races(3, 3, 10, false));
     let t = &s.stats;
     assert_eq!(t.blows.len(), 3);
     assert!(t.blows.iter().sum::<i32>() > 0, "удары посчитаны");
