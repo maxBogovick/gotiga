@@ -111,7 +111,7 @@ fn tally(s: &mut State, kind: WeaponKind) -> &mut Tally {
 /// Урон оружия вредителю `j` и запись в итог: сколько здоровья отнято и добит ли он.
 pub(crate) fn strike(s: &mut State, j: usize, kind: WeaponKind, slot: u8, amount: i32, src: Src, ev: &mut Vec<Event>) {
     let before = s.pests[j].hp;
-    hurt_pest(&mut s.pests[j], &s.mods, &s.balance, Who::Fighter(slot), amount, true, src, s.trace, ev);
+    hurt_pest(&mut s.pests[j], crate::coop::owner_mods(&s.mods, &s.players, s.seat, usize::from(slot)), &s.balance, Who::Fighter(slot), amount, true, src, s.trace, ev);
     credit(s, kind, before, s.pests[j].hp);
 }
 
@@ -294,6 +294,89 @@ fn period(s: &State, kind: WeaponKind) -> u16 {
     .clamp(1, 65535) as u16
 }
 
+/// Урон одного удара оружия: удар карты × процент оружия × прибавка за уровень × доля купленного.
+/// Одна формула для боя (`fire`) и для чисел в «Подготовке» (`numbers`).
+fn strike_damage(w: &crate::balance::WeaponsBalance, hit: i32, pct: i32, level: u8, bought: bool) -> i32 {
+    let up = i32::from(level.clamp(1, LEVEL_MAX)) - 1;
+    // Купленное бьёт слабее найденного: оно не кончается и всегда под рукой.
+    let own = if bought { w.bought_percent } else { 100 };
+    (hit * (pct * (100 + w.level_damage * up) / 100) / 100 * own / 100).max(1)
+}
+
+/// Сколько снарядов даёт один выстрел: осколки дробовика, два бумеранга на предельном уровне, две мины со второго.
+fn copies(w: &crate::balance::WeaponsBalance, kind: WeaponKind, level: u8) -> i32 {
+    let up = i32::from(level.clamp(1, LEVEL_MAX)) - 1;
+    match kind {
+        WeaponKind::Shotgun => (w.shotgun_pellets + w.shotgun_pellets_step * up).clamp(1, 24),
+        WeaponKind::Boomerang if level >= LEVEL_MAX => 2,
+        WeaponKind::Mines if level >= 2 => 2,
+        _ => 1,
+    }
+}
+
+/// Процент удара карты, которым бьёт оружие; у магнита урона нет.
+fn damage_percent(w: &crate::balance::WeaponsBalance, kind: WeaponKind) -> i32 {
+    match kind {
+        WeaponKind::Crossbow => w.crossbow_damage,
+        WeaponKind::Shotgun => w.shotgun_damage,
+        WeaponKind::Boomerang => w.boomerang_damage,
+        WeaponKind::IceStaff => w.ice_damage,
+        WeaponKind::ChainLightning => w.chain_damage,
+        WeaponKind::FirePots => w.pots_damage,
+        WeaponKind::Laser => w.laser_damage,
+        WeaponKind::Mines => w.mines_damage,
+        WeaponKind::Flamethrower => w.flame_damage,
+        WeaponKind::Ram => w.ram_damage,
+        WeaponKind::Magnet => 0,
+    }
+}
+
+/// Числа оружия для показа в «Подготовке»: считаются для одной карты, потому что урон идёт от её удара.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Numbers {
+    pub kind: WeaponKind,
+    /// Урон одного удара по одной цели; 0 — оружие урона не наносит (магнит).
+    pub hit: i32,
+    /// Ударов за один выстрел (осколки, два бумеранга, две мины).
+    pub count: i32,
+    /// Шагов между выстрелами.
+    pub period: u16,
+    /// Урон в секунду по одной цели, если попадают все удары выстрела; без пробивания, прыжков, лужи и нагрева.
+    pub per_second: i32,
+}
+
+/// Числа оружия для карты `slot`: `offers` — купленное первого уровня по списку `KINDS`, `held` — то, что в слотах.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CardNumbers {
+    pub offers: Vec<Numbers>,
+    pub held: Vec<Numbers>,
+}
+
+pub fn numbers(s: &State, slot: u8) -> CardNumbers {
+    let Some(f) = s.squad.get(usize::from(slot)) else { return CardNumbers::default() };
+    let w = &s.balance.weapons;
+    let magnet = f.weapons.iter().any(|h| h.kind == WeaponKind::Magnet);
+    let one = |kind: WeaponKind, level: u8, bought: bool| {
+        let pct = damage_percent(w, kind);
+        let period = period(s, kind);
+        let count = copies(w, kind, level);
+        let mut hit = if pct > 0 { strike_damage(w, f.hit, pct, level, bought) } else { 0 };
+        // Магнит в слотах усиливает горшки, молнию и мины — как в `fire`.
+        if magnet && matches!(kind, WeaponKind::FirePots | WeaponKind::ChainLightning | WeaponKind::Mines) {
+            hit = hit * (100 + w.magnet_synergy) / 100;
+        }
+        let steps = crate::STEPS_PER_SECOND as i32;
+        let per_second = (hit * count * steps + i32::from(period) / 2) / i32::from(period);
+        Numbers { kind, hit, count, period, per_second }
+    };
+    CardNumbers {
+        offers: KINDS.iter().map(|&k| one(k, 1, true)).collect(),
+        held: f.weapons.iter().map(|h| one(h.kind, level_of(h), h.bought)).collect(),
+    }
+}
+
 /// Дальность, на которой оружие берёт цель.
 fn reach(s: &State, kind: WeaponKind, level: u8) -> i64 {
     let w = &s.balance.weapons;
@@ -391,9 +474,7 @@ pub(crate) fn fire(s: &mut State, ax: i32, ay: i32, ev: &mut Vec<Event>) {
         let synergy = if s.squad[c].weapons.iter().any(|h| h.kind == WeaponKind::Magnet) { 100 + s.balance.weapons.magnet_synergy } else { 100 };
         let w = s.balance.weapons.clone();
         let up = i32::from(level) - 1;
-        // Купленное бьёт слабее найденного: оно не кончается и всегда под рукой.
-        let own = if bought { w.bought_percent } else { 100 };
-        let dmg = |pct: i32| (hit * (pct * (100 + w.level_damage * up) / 100) / 100 * own / 100).max(1);
+        let dmg = |pct: i32| strike_damage(&w, hit, pct, level, bought);
         let aim = |speed: i32| {
             let (vx, vy) = crate::toward(fx, fy, tx, ty, speed);
             if vx == 0 && vy == 0 { (0, -speed) } else { (vx, vy) }
@@ -406,7 +487,7 @@ pub(crate) fn fire(s: &mut State, ax: i32, ay: i32, ev: &mut Vec<Event>) {
             }
             WeaponKind::Shotgun => {
                 let (vx, vy) = aim(w.shotgun_speed);
-                let pellets = (w.shotgun_pellets + w.shotgun_pellets_step * up).clamp(1, 24);
+                let pellets = copies(&w, kind, level);
                 for n in 0..pellets {
                     // Веер: осколки расходятся поровну в обе стороны от прицела.
                     let tilt = if pellets > 1 { w.shotgun_spread * (2 * n - (pellets - 1)) / (pellets - 1) } else { 0 };
@@ -416,7 +497,7 @@ pub(crate) fn fire(s: &mut State, ax: i32, ay: i32, ev: &mut Vec<Event>) {
             }
             WeaponKind::Boomerang => {
                 let (vx, vy) = aim(w.boomerang_speed);
-                let copies = if level >= LEVEL_MAX { 2 } else { 1 };
+                let copies = copies(&w, kind, level);
                 for n in 0..copies {
                     let tilt = if copies > 1 { (2 * n - 1) * 12 } else { 0 };
                     let v = (vx - vy * tilt / 100, vy + vx * tilt / 100);
@@ -477,7 +558,7 @@ pub(crate) fn fire(s: &mut State, ax: i32, ay: i32, ev: &mut Vec<Event>) {
                 }
             }
             WeaponKind::Mines => {
-                let copies = if level >= 2 { 2 } else { 1 };
+                let copies = copies(&w, kind, level) as u32;
                 for n in 0..copies {
                     let side = if n == 0 { 0 } else { 700 };
                     let (dx, dy) = crate::toward(fx, fy, tx, ty, w.mines_range.min(dist(fx, fy, tx, ty)).max(300));
@@ -865,16 +946,15 @@ pub(crate) fn roll_drop(s: &mut State, id: u32, kind: PestKind, x: i32, y: i32, 
     }
 }
 
-/// Подбор и исчезновение: карта под управлением касается — берёт, если есть слот
-/// или такое же оружие (тогда оно растёт). Зовётся раз в шаг.
+/// Подбор и исчезновение: карта касается — берёт, если есть слот или такое же оружие (тогда оно растёт).
+/// В одиночной партии берёт карта под управлением, в совместной — любое место; ближайшее к оружию первым,
+/// а если ему нечего взять (слотов нет, уровень предельный), — следующее. Зовётся раз в шаг.
 pub(crate) fn collect(s: &mut State, ev: &mut Vec<Event>) {
     if s.weapon_drops.is_empty() {
         return;
     }
     let reach = s.balance.weapons.pickup_reach.max(1);
-    let c = s.control as usize;
-    let me = s.squad.get(c).filter(|f| !f.fallen).map(|f| (f.x, f.y));
-    let max_slots = slots(s, c);
+    let seats: Vec<usize> = if s.players.is_empty() { vec![s.control as usize] } else { (0..s.squad.len()).collect() };
     let mut kept = Vec::new();
     let mut took: Vec<WeaponKind> = Vec::new();
     for mut d in std::mem::take(&mut s.weapon_drops) {
@@ -884,35 +964,14 @@ pub(crate) fn collect(s: &mut State, ev: &mut Vec<Event>) {
             ev.push(Event::WeaponLost { id: d.id });
             continue;
         }
-        let close = me.is_some_and(|(x, y)| d.hold == 0 && dist(d.x, d.y, x, y) <= reach);
-        if close {
-            let full = full_charges(s, d.kind);
-            let held = &mut s.squad[c].weapons;
-            if let Some(h) = held.iter_mut().find(|h| h.kind == d.kind) {
-                // Такое же оружие: уровень растёт, заряды полные. На предельном и с полными зарядами — не берётся.
-                if h.bought {
-                    // Купленное не растёт навсегда: подобранное такое же усиливает его до конца волны.
-                    if h.level + h.lent < LEVEL_MAX {
-                        h.lent += 1;
-                        let level = level_of(h);
-                        ev.push(Event::WeaponTaken { slot: c as u8, kind: d.kind, level, id: d.id });
-                        took.push(d.kind);
-                        continue;
-                    }
-                } else if h.level < LEVEL_MAX || h.charges < full {
-                    h.level = (h.level + 1).min(LEVEL_MAX);
-                    h.charges = full;
-                    let level = h.level;
-                    ev.push(Event::WeaponTaken { slot: c as u8, kind: d.kind, level, id: d.id });
-                    took.push(d.kind);
-                    continue;
-                }
-            } else if held.len() < max_slots {
-                held.push(Held { kind: d.kind, level: d.level, charges: d.charges, full, bought: false, wait: 0, heat: 0, aim: 0, paid: 0, lent: 0 });
-                ev.push(Event::WeaponTaken { slot: c as u8, kind: d.kind, level: d.level, id: d.id });
-                took.push(d.kind);
-                continue;
-            }
+        let mut near: Vec<(i32, usize)> = if d.hold == 0 {
+            seats.iter().filter_map(|&c| s.squad.get(c).filter(|f| !f.fallen).map(|f| (dist(d.x, d.y, f.x, f.y), c))).filter(|&(r, _)| r <= reach).collect()
+        } else {
+            Vec::new()
+        };
+        near.sort();
+        if near.iter().any(|&(_, c)| take(s, c, &d, ev, &mut took)) {
+            continue;
         }
         kept.push(d);
     }
@@ -920,6 +979,39 @@ pub(crate) fn collect(s: &mut State, ev: &mut Vec<Event>) {
     for kind in took {
         tally(s, kind).taken += 1;
     }
+}
+
+/// Карта `c` берёт оружие с пола, если может; `true` — взяла.
+fn take(s: &mut State, c: usize, d: &WeaponDrop, ev: &mut Vec<Event>, took: &mut Vec<WeaponKind>) -> bool {
+    let full = full_charges(s, d.kind);
+    let max_slots = slots(s, c);
+    let held = &mut s.squad[c].weapons;
+    if let Some(h) = held.iter_mut().find(|h| h.kind == d.kind) {
+        // Такое же оружие: уровень растёт, заряды полные. На предельном и с полными зарядами — не берётся.
+        if h.bought {
+            // Купленное не растёт навсегда: подобранное такое же усиливает его до конца волны.
+            if h.level + h.lent < LEVEL_MAX {
+                h.lent += 1;
+                let level = level_of(h);
+                ev.push(Event::WeaponTaken { slot: c as u8, kind: d.kind, level, id: d.id });
+                took.push(d.kind);
+                return true;
+            }
+        } else if h.level < LEVEL_MAX || h.charges < full {
+            h.level = (h.level + 1).min(LEVEL_MAX);
+            h.charges = full;
+            let level = h.level;
+            ev.push(Event::WeaponTaken { slot: c as u8, kind: d.kind, level, id: d.id });
+            took.push(d.kind);
+            return true;
+        }
+    } else if held.len() < max_slots {
+        held.push(Held { kind: d.kind, level: d.level, charges: d.charges, full, bought: false, wait: 0, heat: 0, aim: 0, paid: 0, lent: 0 });
+        ev.push(Event::WeaponTaken { slot: c as u8, kind: d.kind, level: d.level, id: d.id });
+        took.push(d.kind);
+        return true;
+    }
+    false
 }
 
 /// Вор дошёл до оружия на полу: уносит его. Побитый вор роняет унесённое (`return_loot`).

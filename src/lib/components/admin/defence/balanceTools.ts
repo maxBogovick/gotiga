@@ -91,7 +91,7 @@ export const MAIN_NUMBERS = [
   'pests.mouseSpeed',
   'boss.paceSolo',
   'pests.sunbeamBlock',
-  'boss.queue',
+  'boss.lap',
   'abilities.shotSpeed',
   'boss.summonEvery',
   'economy.repairAmount',

@@ -10,13 +10,11 @@ import {
   QUENCH_REACH,
   QUENCH_STEPS,
   ROOM_H,
-  ROOM_W,
   WORK_X,
   WORK_Y,
   WORK_RADIUS,
   type Fighter,
   type Pest,
-  type Side,
 } from './engine';
 import type { View } from './draw';
 
@@ -25,14 +23,6 @@ const PAPER = '#f8f1e7';
 const WATER = '#3f6c8c';
 const FLAME = '#e8731f';
 
-
-/** Центр стороны комнаты, откуда светит окно. */
-function windowAt(side: Side): { x: number; y: number } {
-  if (side === 'top') return { x: WORK_X, y: 0 };
-  if (side === 'bottom') return { x: WORK_X, y: ROOM_H };
-  if (side === 'left') return { x: 0, y: WORK_Y };
-  return { x: ROOM_W, y: WORK_Y };
-}
 
 function segmentDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
   const abx = bx - ax;
@@ -43,7 +33,7 @@ function segmentDist(px: number, py: number, ax: number, ay: number, bx: number,
   return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
 }
 
-/** Карта на линии «окно — работа»: она отражает луч (то же правило, что `boss::covering`). */
+/** Карта на линии «босс — работа»: она отражает луч (то же правило, что `boss::covering`). */
 function covering(v: View, p: Pest): Fighter | null {
   const r = BEAM_BLOCK + FIGHTER_RADIUS;
   return v.state.squad.find((f) => !f.fallen && segmentDist(f.x, f.y, p.wx, p.wy, WORK_X, WORK_Y) <= r) ?? null;
@@ -227,9 +217,18 @@ export function mirrors(ctx: CanvasRenderingContext2D, v: View, lerp: (f: Fighte
   if (!boss) return;
   ctx.save();
   ctx.lineCap = 'round';
+  const beamOn = v.state.pests.some((p) => p.kind === 'fireBeam' && p.hp > 0);
   for (const f of v.state.squad) {
     if (f.fallen) continue;
     const pos = lerp(f);
+    if (beamOn) {
+      // Пока луч идёт, зеркало подсвечено: им и надо отражать.
+      ctx.strokeStyle = `rgba(255,214,90,${v.still ? 0.8 : 0.5 + Math.sin(v.now * 6) * 0.3})`;
+      ctx.lineWidth = 60;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, FIGHTER_RADIUS * 1.25 + 330, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     const a = Math.atan2(boss.y - pos.y, boss.x - pos.x);
     const r = FIGHTER_RADIUS * 1.25 + 130;
     ctx.strokeStyle = 'rgba(52,37,28,0.8)';
@@ -292,53 +291,39 @@ export function bossBar(ctx: CanvasRenderingContext2D, v: View, k: number) {
   ctx.restore();
 }
 
-/** Порядок ближайших лучей: метки у окон по очереди, у первого — секунды.
- *  Игрок видит, куда бежать, до того как луч вышел. */
+/** Метка у босса: секунды до следующего луча. Луч выходит из того места, где босс стоит. */
 export function queueMarks(ctx: CanvasRenderingContext2D, v: View, k: number) {
   const b = v.state.boss;
-  if (!b || v.state.phase !== 'fighting') return;
+  const boss = bossPest(v);
+  if (!b || !boss || v.state.phase !== 'fighting') return;
   const fs = Math.max(240, 11 / k);
-  const taken = new Map<Side, number>();
+  const secs = Math.max(0, Math.ceil(b.nextBeam / v.sps));
+  const pulse = v.still ? 1 : 0.75 + Math.sin(v.now * 7) * 0.25;
+  const x = boss.x;
+  const y = boss.y + 800;
   ctx.save();
+  ctx.setLineDash([140, 140]);
+  ctx.strokeStyle = 'rgba(232,115,31,0.55)';
+  ctx.lineWidth = 60;
+  ctx.beginPath();
+  ctx.moveTo(boss.x, boss.y);
+  ctx.lineTo(WORK_X, WORK_Y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = '#b0392b';
+  ctx.strokeStyle = PAPER;
+  ctx.lineWidth = 50;
+  ctx.beginPath();
+  ctx.arc(x, y, 330, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#fffaf2';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  b.queue.forEach((side, i) => {
-    const slot = taken.get(side) ?? 0;
-    taken.set(side, slot + 1);
-    const w = windowAt(side);
-    const horizontal = side === 'top' || side === 'bottom';
-    // У верхнего окна стоит сам босс: метки сбоку от него.
-    const shift = side === 'top' ? (slot ? 2800 : -2800) : (slot - 0.5) * 900;
-    const inset = 560;
-    const x = horizontal ? w.x + shift : side === 'left' ? inset : ROOM_W - inset;
-    const y = horizontal ? (side === 'top' ? inset : ROOM_H - inset) : w.y + shift;
-    const first = i === 0;
-    const pulse = first && !v.still ? 0.75 + Math.sin(v.now * 7) * 0.25 : 1;
-    if (first) {
-      ctx.setLineDash([140, 140]);
-      ctx.strokeStyle = 'rgba(232,115,31,0.55)';
-      ctx.lineWidth = 60;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(WORK_X, WORK_Y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    const rad = (first ? 330 : 230) * (first ? 1 : 1);
-    ctx.globalAlpha = first ? pulse : 0.7;
-    ctx.fillStyle = first ? '#b0392b' : '#8a5a2b';
-    ctx.strokeStyle = PAPER;
-    ctx.lineWidth = 50;
-    ctx.beginPath();
-    ctx.arc(x, y, rad, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#fffaf2';
-    ctx.font = `800 ${first ? fs : fs * 0.8}px Inter, system-ui, sans-serif`;
-    const secs = Math.max(0, Math.ceil(b.nextBeam / v.sps));
-    ctx.fillText(first ? v.labels.sec.replace('{n}', String(secs)) : String(i + 1), x, y + fs * 0.05, rad * 1.7);
-  });
+  ctx.font = `800 ${fs}px Inter, system-ui, sans-serif`;
+  ctx.fillText(v.labels.sec.replace('{n}', String(secs)), x, y + fs * 0.05, 560);
   ctx.restore();
 }
 

@@ -71,6 +71,8 @@
   });
 
   onMount(() => {
+    // «Оборона работы» занимает весь экран на всех шагах: шапка и подвал сайта скрыты.
+    matchChrome.cover();
     sound = soundOn();
     field.mount();
     s.init();
@@ -459,6 +461,7 @@
         onremoveup={s.removeUp}
         upgradesOpen={s.upgradesOpen}
         weaponValue={s.weaponValue}
+        weaponNumbers={s.weaponNumbers}
         onplace={s.startPlacing}
         onsend={(cmd) => void s.send(cmd)}
         onreplace={s.replaceWith}

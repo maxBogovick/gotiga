@@ -9,6 +9,22 @@ use defence_core::balance::Balance;
 
 /// Числа, которые партии из набора не задевают, и почему.
 const UNREACHED: &[(&str, &str)] = &[
+    ("coop.countPair", "совместная партия: числа coop читает только она; проверено в tests/coop.rs"),
+    ("coop.countTrio", "то же"),
+    ("coop.hpPair", "то же"),
+    ("coop.hpTrio", "то же"),
+    ("coop.hardHpPair", "то же"),
+    ("coop.hardHpTrio", "то же"),
+    ("coop.workPair", "то же"),
+    ("coop.workTrio", "то же"),
+    ("coop.reviveSteps", "то же"),
+    ("coop.reviveRange", "то же"),
+    ("coop.revivePercent", "то же"),
+    ("coop.reviveDecay", "то же"),
+    ("coop.giftWave", "то же"),
+    ("coop.giftGame", "то же"),
+    ("coop.dustPercent", "награды совместной партии считает сервер"),
+    ("coop.xpPercent", "то же"),
     ("hard.xpPercent", "опыт карт начисляет сервер (`services/defence.rs`), движок опыта не считает; проверено в серверных тестах"),
     ("pests.vsMouseWood", "мышь бьёт работу, только когда карт нет; читается в `balance_calc::against_reads_the_numbers`"),
     ("pests.vsCatCeramic", "кот бьёт работу, только когда героя нет; там же"),

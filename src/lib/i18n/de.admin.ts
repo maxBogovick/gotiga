@@ -2694,6 +2694,8 @@ export const deAdmin: Record<AdminTranslationKey, string> = {
   adminDefenceProtocolOnText: 'Partien, die bei eingeschalteter Einstellung beginnen, werden aufgezeichnet und geprüft (14 Tage aufbewahrt). Nur für sich selbst einschalten: es füllt die Datenbank.',
   adminDefenceHardOpenLabel: 'Schwer sofort offen',
   adminDefenceHardOpenText: 'Schwer lässt sich bei jedem Werk wählen, ohne es vorher auf „Ruhig“ zu verteidigen. Gäste können es weiterhin nicht.',
+  adminDefenceCoopOnLabel: 'Zusammen',
+  adminDefenceCoopOnText: 'Spieler können gemeinsame Partien erstellen und beitreten (bis zu 3 Spieler). Standardmäßig aus.',
   adminDefenceField_protocol: 'Kampfprotokoll',
   adminDefenceProtocolRuns: 'Partien',
   adminDefenceProtocolRefresh: 'Aktualisieren',

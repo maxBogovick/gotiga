@@ -126,6 +126,8 @@ struct Ctx {
     tick: u32,
     kind_of: HashMap<u32, PestKind>,
     bought: Vec<Item>,
+    /// Совместная партия: купленное каждым местом (по последней команде места).
+    bought_seat: HashMap<u8, Vec<Item>>,
     exp: HashMap<Key, i32>,
     prev: Option<Snap>,
     pending: Vec<Calc>,
@@ -378,8 +380,14 @@ fn arith(c: &mut Ctx, k: &Calc) {
 }
 
 /// Ожидаемая прибавка урона по виду от купленного: правило названо в `Item`.
-fn expected_versus(c: &Ctx, kind: PestKind) -> i32 {
-    let owned = |it: Item| c.bought.iter().filter(|&&b| b == it).count() as i32;
+fn expected_versus(c: &Ctx, kind: PestKind, by: Who) -> i32 {
+    // В совместной партии прибавку даёт купленное тем местом, чья карта бьёт.
+    // Урон не от карты (соль, лампа) идёт по лучшим числам мест.
+    let owned = |it: Item| match by {
+        Who::Fighter(slot) if !c.bought_seat.is_empty() => c.bought_seat.get(&slot).map_or(0, |l| l.iter().filter(|&&b| b == it).count() as i32),
+        _ if !c.bought_seat.is_empty() => c.bought_seat.values().map(|l| l.iter().filter(|&&b| b == it).count() as i32).max().unwrap_or(0),
+        _ => c.bought.iter().filter(|&&b| b == it).count() as i32,
+    };
     match kind {
         PestKind::Moth | PestKind::Queen => owned(Item::MothNet) * c.tables.moth_net,
         PestKind::Mouse | PestKind::Thief | PestKind::Alpha => owned(Item::MouseBane) * c.tables.mouse_bane,
@@ -406,7 +414,7 @@ fn pest_hit(c: &mut Ctx, k: &Calc, id: u32) {
         }
     }
     if let Some(v) = vs {
-        let want = expected_versus(c, kind);
+        let want = expected_versus(c, kind, k.by);
         c.note("calc.versus");
         if v != want {
             c.err("calc.versus", format!("{kind:?}: прибавка против вида {v} %, а по купленному должно быть {want} %"));
@@ -490,6 +498,10 @@ fn event(c: &mut Ctx, e: &Event) {
             c.wave_falls += 1;
             c.exp.insert((1, u32::from(*slot)), 0);
         }
+        // Возрождение союзником ставит здоровье без расчёта: цепочка продолжается с него.
+        Event::Revived { slot, hp, .. } => {
+            c.exp.insert((1, u32::from(*slot)), *hp);
+        }
         Event::Streak { n } => c.wave_streak = c.wave_streak.max(*n),
         Event::BoostTaken { boost } => {
             if *boost == Boost::Damage {
@@ -504,7 +516,9 @@ fn event(c: &mut Ctx, e: &Event) {
         Event::Collected { amount, .. } => c.dust_events += *amount,
         Event::BoostLapsed { dust, .. } => c.dust_events += *dust,
         Event::WaveCleared { dust, wave } => {
-            c.dust_events += *dust;
+            // В совместной партии волновую пыль получает каждое место.
+            let seats = c.prev.as_ref().filter(|p| p.coop).map_or(1, |p| p.squad.len() as i32);
+            c.dust_events += *dust * seats;
             wave_cleared(c, *wave);
         }
         Event::WaveRated { wave, stars, flags } => rated(c, *wave, *stars, *flags),
@@ -809,9 +823,12 @@ fn command(c: &mut Ctx, cmd: &Command, ok: bool, _refusal: Option<&str>, before:
         c.tables.shots = after.builds.clone();
     }
     c.bought = after.bought.clone();
+    if let Some(seat) = after.seat {
+        c.bought_seat.insert(seat, after.bought.clone());
+    }
     if matches!(cmd, Command::Heal) {
         c.note("cmd.heal");
-        if after.squad.iter().any(|f| f.fallen || f.hp != f.max_hp) {
+        if after.squad.iter().any(|f| after.seat.is_none_or(|k| k == f.slot) && (f.fallen || f.hp != f.max_hp)) {
             c.err("cmd.heal", "после «Вылечить отряд» не все карты здоровы".to_string());
         }
     }
@@ -922,7 +939,9 @@ fn item_value(t: &Tables, item: Item) -> i32 {
 fn fighters_delta(bad: &mut Vec<String>, before: &Snap, after: &Snap, what: &str, f: &dyn Fn(&FighterSnap) -> i32, who: &dyn Fn(u8) -> bool, want: i32, exact: bool) {
     for (x, y) in before.squad.iter().zip(&after.squad) {
         let d = f(y) - f(x);
-        let want = if who(x.slot) { want } else { 0 };
+        // В совместной партии команда места меняет только карту этого места.
+        let mine = before.seat.is_none_or(|k| k == x.slot);
+        let want = if who(x.slot) && mine { want } else { 0 };
         let wrong = if want == 0 || exact { d != want } else { d < want };
         if wrong {
             bad.push(format!("{what} карты {}: {} → {} (+{d}), обещано +{want}", x.slot, f(x), f(y)));
@@ -1016,7 +1035,7 @@ fn check_reward(c: &mut Ctx, reward: crate::Reward, before: &Snap, after: &Snap)
             }
         }
         R::Mending => {
-            if after.squad.iter().any(|f| f.fallen || f.hp != f.max_hp) {
+            if after.squad.iter().any(|f| after.seat.is_none_or(|k| k == f.slot) && (f.fallen || f.hp != f.max_hp)) {
                 bad.push("после «Лечения отряда» не все карты здоровы".to_string());
             }
         }

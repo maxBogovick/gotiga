@@ -22,8 +22,11 @@
     OfferKind,
     Up,
     WeaponKind,
+    CardWeaponNumbers,
   } from '$lib/defence/engine';
   import DefenceUpgrades from './DefenceUpgrades.svelte';
+  import WeaponGrid from './WeaponGrid.svelte';
+  import ScrollMore from './ScrollMore.svelte';
   import LifeBar from './LifeBar.svelte';
   import { BONUS_KEY, BONUS_TEXT_KEY, LANDS, LAND_KEY, LAND_TEXT_KEY, LOCKED_LANDS, REWARD_KEY, byKind, cardTitle, groupLine, hpColor, kindLine, itemKey, itemTextKey, weaponKey, weaponTextKey, TIER_KEY, type PrepTab } from './view';
 
@@ -61,6 +64,7 @@
     onremoveup,
     upgradesOpen,
     weaponValue,
+    weaponNumbers,
     onplace,
     onsend,
     onreplace,
@@ -107,6 +111,8 @@
     upgradesOpen: (slot: number) => Up[];
     /** Сколько пыли даст продажа оружия из слота (движок). */
     weaponValue: (slot: number, index: number) => number;
+    /** Урон оружия для карты (движок). */
+    weaponNumbers: (slot: number) => CardWeaponNumbers | null;
     onplace: (kind: LandKind) => void;
     onsend: (cmd: DefenceCommand) => void;
     onreplace: (cardId: string) => void;
@@ -130,6 +136,13 @@
   const armsSlot = $derived(armsPick ?? game.control);
   const armsCard = $derived(game.squad[armsSlot] ?? game.squad[0]);
   const armsHeld = $derived(armsCard?.weapons ?? []);
+  /** Пересчитывается, когда меняется набор оружия, пыль или волна: урон зависит от удара карты. */
+  const armsNumbers = $derived.by(() => {
+    void armsHeld.length;
+    void game.dust;
+    void game.wave;
+    return weaponNumbers(armsSlot);
+  });
   const armsSlots = $derived(armsCard?.card.weaponSlots || catalog?.weaponSlots || 2);
   /** Какое найденное оружие продастся ради покупки: то же самое, а иначе самое слабое (ступень, уровень, заряды). */
   function armsReplace(kind: WeaponKind): number | null {
@@ -308,39 +321,20 @@
             </button>
           {/each}
         </div>
-        <p class="have">{$t('defenceArmsSlots').replace('{n}', String(armsHeld.length)).replace('{m}', String(armsSlots))}</p>
-        <ul class="items bought">
-          {#each armsHeld as h, i (i)}
-            <li>
-              <strong>{$t(weaponKey(h.kind))}</strong>
-              <span>{$t('defenceArmsLevel').replace('{n}', String(h.level))} · {h.bought ? $t('defenceArmsBoughtTag') : $t('defenceArmsFoundTag').replace('{n}', String(h.charges))}</span>
-              <button type="button" class="buy" disabled={busy} onclick={() => onsend({ type: 'sellWeapon', slot: armsSlot, index: i })}>{$t('defenceSell').replace('{n}', String(weaponValue(armsSlot, i)))}</button>
-              {#if !h.bought}
-                <button type="button" class="link" disabled={busy} onclick={() => onsend({ type: 'discardWeapon', slot: armsSlot, index: i })}>{$t('defenceArmsDiscard')}</button>
-              {/if}
-            </li>
-          {/each}
-          {#each Array(Math.max(0, armsSlots - armsHeld.length)) as _, i (i)}
-            <li class="closed"><em>{$t('defenceArmsFree')}</em></li>
-          {/each}
-        </ul>
-        <ul class="items">
-          {#each catalog.weapons as w (w.kind)}
-            {@const why = armsWhy(w.kind, w.price, w.sealed, w.from)}
-            {@const swap = armsReplace(w.kind)}
-            <li class:closed={!!why && why !== $t('defenceNoDust')}>
-              <strong style:border-bottom="3px solid {TIER_COLOR[w.tier] ?? TIER_COLOR[0]}">{$t(weaponKey(w.kind))}</strong>
-              <span class="have">{$t(TIER_KEY[w.tier] ?? TIER_KEY[0])}</span>
-              <span>{$t(weaponTextKey(w.kind))}</span>
-              {#if why}<em>{why}</em>{/if}
-              <button type="button" class="buy" disabled={busy || !!why} onclick={() => onsend({ type: 'buyWeapon', kind: w.kind, slot: armsSlot, ...(swap === null ? {} : { replace: swap }) })}>
-                {swap === null || !armsHeld[swap]
-                  ? $t('defenceBuy').replace('{n}', String(w.price))
-                  : $t('defenceArmsReplace').replace('{n}', String(w.price)).replace('{name}', $t(weaponKey(armsHeld[swap].kind)))}
-              </button>
-            </li>
-          {/each}
-        </ul>
+        <WeaponGrid
+          offers={catalog.weapons}
+          held={armsHeld}
+          numbers={armsNumbers}
+          slots={armsSlots}
+          dust={game.dust}
+          {busy}
+          why={(w) => armsWhy(w.kind, w.price, w.sealed, w.from)}
+          swapOf={armsReplace}
+          sellValue={(i) => weaponValue(armsSlot, i)}
+          onbuy={(kind, swap) => onsend({ type: 'buyWeapon', kind, slot: armsSlot, ...(swap === null ? {} : { replace: swap }) })}
+          onsell={(i) => onsend({ type: 'sellWeapon', slot: armsSlot, index: i })}
+          ondiscard={(i) => onsend({ type: 'discardWeapon', slot: armsSlot, index: i })}
+        />
       {:else if tab === 'upgrades'}
         <DefenceUpgrades {game} {squadCards} {catalog} {busy} bind:slot={upgradeSlot} open={upgradesOpen} onpick={onpickup} onfree={onfreeup} ontake={ontakeup} onmore={onmoreups} onremove={onremoveup} {removeLeft} {onretake} />
       {:else if tab === 'lands'}
@@ -407,6 +401,7 @@
         </ul>
       {/if}
     </div>
+    <ScrollMore />
     </div>
     {#if tab !== 'upgrades'}
       <aside class="prepside" aria-label={$t('defenceComing')}>
@@ -718,6 +713,17 @@
     font-size: 1.6rem;
     font-weight: 600;
   }
+@media (max-width: 36rem) {
+  .preptitle {
+        flex: 1 1 100%;
+        order: 3;
+        font-size: 1.15rem;
+      }
+  .dust.big {
+        order: -1;
+        margin-left: auto;
+      }
+}
 .dust.big {
     font-size: 1.1rem;
   }

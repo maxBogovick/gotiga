@@ -135,6 +135,20 @@
   justify-content: space-between;
 }
 
+/* Телефон: полоса переносится на строки, подпись «Выйти из игры» не рвётся. */
+@media (max-width: 36rem) {
+  .defence .repbar {
+    flex-wrap: wrap;
+    gap: 0.3rem 0.8rem;
+    justify-content: flex-start;
+  }
+
+  .defence .repbar .link {
+    order: -2;
+    white-space: nowrap;
+  }
+}
+
 .defence .repsquad {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

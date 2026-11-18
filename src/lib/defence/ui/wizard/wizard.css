@@ -9,7 +9,7 @@
 
 /* Комната */
 .wiz .room {
-  position: relative; overflow: hidden; border-radius: 0.5rem; background: #2b1e17 center / cover no-repeat;
+  position: relative; overflow: hidden; overflow: clip; border-radius: 0.5rem; background: #2b1e17 center / cover no-repeat;
   padding: 2.6rem clamp(0.5rem, 3vw, 2.2rem) 1.4rem;
 }
 .wiz .room::before { content: ''; position: absolute; inset: 0; background: rgba(28, 18, 12, 0.72); }
@@ -117,6 +117,10 @@
 .wiz .ico .n { position: absolute; left: 0.2rem; top: 0.2rem; min-width: 1.1rem; padding: 0 0.25rem; background: #c65f3c; color: #f8f1e7; font-size: 0.7rem; line-height: 1.1rem; text-align: center; }
 .wiz .ico .tag { position: absolute; left: 0.2rem; bottom: 0.2rem; padding: 0 0.3rem; background: rgba(43, 30, 23, 0.78); color: #f8f1e7; font-size: 0.65rem; line-height: 1.05rem; }
 .wiz .ico .lv { position: absolute; right: 0.2rem; bottom: 0.2rem; padding: 0 0.3rem; background: rgba(43, 30, 23, 0.78); color: #f8f1e7; font-size: 0.65rem; line-height: 1.05rem; }
+.wiz .ico .stamp { position: absolute; right: 0.15rem; top: 0.15rem; animation: wiz-stamp 0.28s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+.wiz .cardgroups { display: grid; gap: 0.4rem; }
+.wiz .cardgroups h4 { margin: 0.3rem 0 0; font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: #6f3b24; font-weight: 400; }
+.wiz .cardgrid { flex: none; overflow: visible; grid-template-columns: repeat(auto-fill, minmax(4.4rem, 1fr)); padding: 0.2rem; }
 .wiz .ico .ini { display: grid; place-items: center; height: 100%; font-family: Georgia, serif; font-size: 1.4rem; }
 .wiz .bonuses { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem; font-size: 0.76rem; }
 .wiz .bonuses li { padding: 0.2rem 0.5rem; border: 1px solid #d8c6b1; background: #fffaf2; }
@@ -153,7 +157,7 @@
 
 /* Узкий экран: страницы одна под другой, высота по содержимому */
 @media (max-width: 52rem) {
-  .wiz .bk { grid-template-columns: 1fr; height: auto; }
+  .wiz .bk { grid-template-columns: minmax(0, 1fr); height: auto; }
   .wiz .bk::before { display: none; }
   .wiz .pg { padding: 2.2rem 1rem 1rem; }
   .wiz .pg.left { padding-bottom: 0.4rem; }

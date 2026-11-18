@@ -493,7 +493,7 @@ export class DefenceField {
     const angle = Math.atan2(e.ty - e.y, e.tx - e.x);
     const strength = recoil(e.kind, e.level);
     if (e.kind === 'laser' || e.kind === 'flamethrower' || e.kind === 'ram') {
-      this.flashes.push({ x: e.x, y: e.y, born: now, kind: 'arc', x2: e.tx, y2: e.ty, color });
+      this.flashes.push({ x: e.x, y: e.y, born: now, kind: e.kind === 'flamethrower' ? 'flame' : 'arc', x2: e.tx, y2: e.ty, color });
       this.fx.pop(e.tx, e.ty, e.kind === 'laser' ? 4 : 7 + e.level * 2, color, 3500, now);
     } else if (e.kind === 'magnet') {
       this.flashes.push({ x: e.x, y: e.y, born: now, kind: 'ring', radius: 2200 + e.level * 400, color });

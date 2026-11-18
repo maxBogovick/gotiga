@@ -64,6 +64,14 @@
   </div>
   <p class="note">{$t(s.shotControl === 'auto' ? 'defenceShotAutoText' : 'defenceShotSelfText')}</p>
 
+  {#if s.home?.coopOpen}
+    <h3>{$t('coopTitle')}</h3>
+    <a class="card" href="/battles/defence/coop">
+      <strong>{$t('coopTitle')}</strong>
+      <small>{$t('coopIntro')}</small>
+    </a>
+  {/if}
+
   <h3>{$t('defenceWizAddons')}</h3>
   <button type="button" class="card" class:on={s.endless} aria-pressed={s.endless} disabled={!s.endlessAvailable} onclick={toggleEndless}>
     <strong>{$t('defenceEndless')}</strong>

@@ -8063,3 +8063,99 @@ pub async fn admin_delete_defence_balance_preset(
 pub async fn admin_defence_built_in_waves() -> Json<Vec<Vec<defence_core::waves::Group>>> {
     Json(defence_core::waves::built_in())
 }
+
+// ── «Оборона работы» вместе ─────────────────────────────────────────────
+
+/// Открытые совместные партии: ещё не начаты и ждут игроков.
+pub async fn list_defence_coop(State(service): State<AppService>, headers: HeaderMap) -> Result<Json<Vec<crate::coop::RoomSummary>>> {
+    current_player(&service, &headers).await?;
+    Ok(Json(service.coop_list().await?))
+}
+
+pub async fn create_defence_coop(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Json(body): Json<crate::services::CoopCreateRequest>,
+) -> Result<Json<crate::services::CoopCreated>> {
+    let user = current_player(&service, &headers).await?;
+    Ok(Json(service.coop_create(user.id, &user.display_name, body).await?))
+}
+
+/// Войти по номеру или коду приглашения. Пароль приходит в теле, не в адресе.
+pub async fn join_defence_coop(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Path(key): Path<String>,
+    Json(body): Json<crate::services::CoopJoinRequest>,
+) -> Result<Json<serde_json::Value>> {
+    let user = current_player(&service, &headers).await?;
+    let id = service.coop_join(user.id, &user.display_name, &key, body).await?;
+    Ok(Json(serde_json::json!({ "id": id })))
+}
+
+pub async fn add_defence_coop_local(State(service): State<AppService>, headers: HeaderMap, Path(id): Path<Uuid>) -> Result<Json<serde_json::Value>> {
+    let user = current_player(&service, &headers).await?;
+    service.coop_add_local(user.id, &user.display_name, id).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn remove_defence_coop_local(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::services::CoopSeatRequest>,
+) -> Result<Json<serde_json::Value>> {
+    let user = current_player(&service, &headers).await?;
+    service.coop_remove_local(user.id, id, body.seat).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn rename_defence_coop_local(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::services::CoopNameRequest>,
+) -> Result<Json<serde_json::Value>> {
+    let user = current_player(&service, &headers).await?;
+    service.coop_rename_local(user.id, id, body.seat, &body.name).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+pub async fn set_defence_coop_card(
+    State(service): State<AppService>,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+    Json(body): Json<crate::services::CoopCardRequest>,
+) -> Result<Json<serde_json::Value>> {
+    let user = current_player(&service, &headers).await?;
+    service.coop_set_card(user.id, id, body).await?;
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Идущие совместные партии и закрытие одной из них (ключ админа).
+pub async fn admin_list_defence_coop(State(service): State<AppService>) -> Result<Json<Vec<serde_json::Value>>> {
+    Ok(Json(service.coop_admin_list()))
+}
+
+pub async fn admin_close_defence_coop(State(service): State<AppService>, Path(id): Path<Uuid>) -> Result<Json<serde_json::Value>> {
+    service.coop_admin_close(id);
+    Ok(Json(serde_json::json!({ "ok": true })))
+}
+
+/// Смотреть партию без места.
+pub async fn defence_coop_watch_socket(
+    State(service): State<AppService>,
+    Path(id): Path<Uuid>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> impl axum::response::IntoResponse {
+    ws.max_message_size(1024).on_upgrade(move |socket| async move { service.coop_watch_socket(id, socket).await })
+}
+
+/// Соединение партии. Ключ входа приходит первым сообщением, а не в адресе.
+pub async fn defence_coop_socket(
+    State(service): State<AppService>,
+    Path(id): Path<Uuid>,
+    ws: axum::extract::ws::WebSocketUpgrade,
+) -> impl axum::response::IntoResponse {
+    ws.max_message_size(4096).on_upgrade(move |socket| async move { service.coop_socket(id, socket).await })
+}

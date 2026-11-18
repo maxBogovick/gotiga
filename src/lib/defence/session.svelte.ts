@@ -17,6 +17,7 @@ import {
   COLS,
   ROWS,
   type Catalog,
+  type CardWeaponNumbers,
   type DefenceCommand,
   type DefenceEvent,
   type DefenceHome,
@@ -111,6 +112,8 @@ export interface DefenceHooks {
 /** Шаги мастера начала партии. «resume» стоит первым, только если есть открытая партия. */
 export type WizardStep = 'resume' | 'mode' | 'work' | 'squad' | 'ready';
 export const WIZARD_STEPS: WizardStep[] = ['mode', 'work', 'squad', 'ready'];
+
+const MIRROR_TIP_MS = 14000;
 
 export class DefenceSession {
   screen = $state<'choose' | 'play'>('choose');
@@ -231,6 +234,7 @@ export class DefenceSession {
   /** Подсказка про босса на поле: зеркало, пока игрок не отразил ни одного луча;
    *  тушение, пока он не потушил огонь сам. */
   tip = $state<'mirror' | 'fire' | 'arms' | null>(null);
+  private mirrorTipUntil = 0;
   private learned: Learned = { mirror: false, fire: false, arms: false };
   /** Босс этой волны ещё не вышел: в расписании стоит его метка. */
   /** Хард: сколько секунд до конца волны; 0, пока волну держит босс. */
@@ -665,6 +669,8 @@ export class DefenceSession {
   upgradesOpen = (slot: number): Up[] => this.engine?.upgradesOpen(slot) ?? [];
   /** Сколько пыли даст продажа оружия (по правилам движка; страница только показывает). */
   weaponValue = (slot: number, index: number): number => this.engine?.weaponValue(slot, index) ?? 0;
+  /** Урон оружия для карты (по правилам движка). */
+  weaponNumbers = (slot: number): CardWeaponNumbers | null => this.engine?.weaponNumbers(slot) ?? null;
 
   retake = async (slot: number) => {
     if (await this.send({ type: 'retake', slot })) interact('defence_retake', String(slot), null, false);
@@ -740,15 +746,21 @@ export class DefenceSession {
   private noteTip(e: DefenceEvent) {
     if (e.type === 'bossAppears') {
       this.learned = readLearned();
-      if (!this.learned.mirror) this.tip = 'mirror';
+      // Подсказка про зеркало висит `MIRROR_TIP_MS`: её не убирает ни первое отражение, ни другая подсказка.
+      this.tip = 'mirror';
+      this.mirrorTipUntil = Date.now() + MIRROR_TIP_MS;
+      setTimeout(() => {
+        if (this.tip !== 'mirror') return;
+        this.tip = null;
+        if (!this.learned.fire && (this.game?.work.fire ?? 0) > 0) this.tip = 'fire';
+      }, MIRROR_TIP_MS);
     } else if (e.type === 'reflected') {
       this.learned.mirror = true;
       writeLearned(this.learned);
-      if (this.tip === 'mirror') this.tip = null;
     } else if (e.type === 'workBurning') {
       const stored = readLearned();
       this.learned = { mirror: this.learned.mirror || stored.mirror, fire: stored.fire, arms: this.learned.arms || stored.arms };
-      if (!this.learned.fire) this.tip = 'fire';
+      if (!this.learned.fire && Date.now() >= this.mirrorTipUntil) this.tip = 'fire';
     } else if ((e.type === 'fireLevel' && e.level === 0) || e.type === 'workExtinguished') {
       if (this.tip === 'fire') {
         this.learned.fire = true;
@@ -855,7 +867,6 @@ export class DefenceSession {
     this.placing = null;
     this.screen = 'choose';
     this.freshChosen = false;
-    matchChrome.uncover();
     // Уровни, открытое и защищённые работы могли смениться.
     try {
       this.home = await api.getDefenceHome(this.token);

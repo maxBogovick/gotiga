@@ -2706,6 +2706,8 @@ export const ukAdmin: Record<AdminTranslationKey, string> = {
   adminDefenceProtocolOnText: 'партії, розпочаті при ввімкненому налаштуванні, записуються і перевіряються (зберігаються 14 днів). Вмикайте для себе: протокол заповнює базу.',
   adminDefenceHardOpenLabel: 'Хард відкрито одразу',
   adminDefenceHardOpenText: 'хард можна обрати на будь-якій роботі, не захищаючи її спершу на спокійному режимі. Гостю він, як і раніше, закритий.',
+  adminDefenceCoopOnLabel: 'Разом',
+  adminDefenceCoopOnText: 'гравці можуть створювати спільні партії й заходити в них (до трьох гравців). За замовчуванням вимкнено.',
   adminDefenceField_protocol: 'Протокол бою',
   adminDefenceProtocolRuns: 'Партії',
   adminDefenceProtocolRefresh: 'Оновити',

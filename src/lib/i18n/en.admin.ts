@@ -2699,6 +2699,8 @@ export const enAdmin = {
   adminDefenceProtocolOnText: 'runs started while this is on are recorded and audited (kept 14 days). Turn it on only for yourself: it fills the database.',
   adminDefenceHardOpenLabel: 'Open Hard at once',
   adminDefenceHardOpenText: 'players can pick Hard on any work without winning it on Calm first. Guests still cannot.',
+  adminDefenceCoopOnLabel: 'Together',
+  adminDefenceCoopOnText: 'players can create and join co-op games (up to 3 players). Off by default.',
   adminDefenceField_protocol: 'Battle protocol',
   adminDefenceProtocolRuns: 'Runs',
   adminDefenceProtocolRefresh: 'Refresh',

@@ -33,6 +33,16 @@ MUTANTS = [
     ("«Стойка» ничего не прибавляет", "upgrades::Up::Stand => guard += g.gen_stand,", "upgrades::Up::Stand => guard += 0,"),
     ("усиление на волну не снимается в конце волны", "        change_boost(s, b, -1, &mut Vec::new());", "        let _ = b;"),
     ("«Бросок дальше» снова не ограничивает дальность", "            let d = d.min(far * ab.throw_step.max(1));\n", ""),
+    # Совместная партия (`coop.rs`, тесты `tests/coop.rs`).
+    ("совместная: передача пыли не списывает у отдавшего", "    from.dust -= amount;", "    from.dust -= 0;", "src/coop.rs"),
+    ("совместная: возрождённая карта встаёт с полным здоровьем", "f.hp = (f.max_hp * c.revive_percent / 100).max(1);", "f.hp = f.max_hp;", "src/coop.rs"),
+    ("совместная: ход возрождения не убывает", "None => f.revive = f.revive.saturating_sub(c.revive_decay.max(0) as u16),", "None => {}", "src/coop.rs"),
+    ("совместная: волновая пыль только первому месту", "    for k in 0..s.players.len() {\n        credit(s, k, amount);", "    for k in 0..1 {\n        credit(s, k, amount);", "src/coop.rs"),
+    ("совместная: чужую карту можно трогать", "if slot.is_some_and(|k| usize::from(k) != seat) {", "if false && slot.is_some_and(|k| usize::from(k) != seat) {", "src/coop.rs"),
+    ("совместная: подобранная пыль идёт первому месту", "        coop::credit(s, usize::from(slot), d.amount);\n        ev.push", "        coop::credit(s, 0, d.amount);\n        ev.push"),
+    ("совместная: здоровье вредителей не растёт с числом мест", "        more => hp * more / 100,", "        _ => hp,"),
+    ("совместная: числа предметов общие, а не владельца", "        let m = coop::owner_mods(&s.mods, &s.players, s.seat, i).clone();\n        let q", "        let m = s.mods.clone();\n        let q"),
+    ("совместная: место без связи слушается", "if s.players.get(k).is_some_and(|e| !e.connected) {", "if false && s.players.get(k).is_some_and(|e| !e.connected) {"),
     # Вторая очередь: необычные команды, свойства выстрела, босс.
     ("продажа возвращает на 1 больше", "let refund = s.balance.price(item) * s.balance.effects.sell_percent.clamp(0, 100) / 100;", "let refund = s.balance.price(item) * s.balance.effects.sell_percent.clamp(0, 100) / 100 + 1;"),
     ("«Вернуть очко» не дорожает", "let price = bal.effects.retake_price + bal.effects.retake_step * i32::from(s.retakes);", "let price = bal.effects.retake_price;"),
@@ -71,7 +81,7 @@ def main():
                 continue
             open(f, "w").write(orig.replace(find, repl))
             caught = []
-            for label, args in (("one_by_one", ["--test", "one_by_one"]), ("protocol", ["--test", "protocol"])):
+            for label, args in (("one_by_one", ["--test", "one_by_one"]), ("protocol", ["--test", "protocol"]), ("coop", ["--test", "coop"])):
                 found, _ = run(args)
                 if found:
                     caught.append(label)

@@ -39,6 +39,7 @@ pub mod boss;
 pub mod bot;
 pub mod card;
 pub mod condition;
+pub mod coop;
 pub mod ground;
 pub mod one_by_one;
 pub mod level;
@@ -383,6 +384,9 @@ pub struct Setup {
     /// Писать в поток событий разбор расчёта (протокол боя). Ход игры не меняет.
     #[serde(default)]
     pub trace: bool,
+    /// Совместная партия: сколько мест (1–3; одно место играет как одиночная, это проверяет тест). 0 — одиночная. Карта места `i` — `squad[i]`.
+    #[serde(default, skip_serializing_if = "is_zero8")]
+    pub seats: u8,
     /// «Масштаб комнаты» в процентах: ниже 100 — комната больше (`Room::for_percent`);
     /// 0 и 100 и выше — обычная.
     #[serde(default, skip_serializing_if = "is_zero16")]
@@ -482,6 +486,9 @@ pub struct Fighter {
     /// Оружие в слотах (`weapons.rs`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub weapons: Vec<weapons::Held>,
+    /// Совместная партия: сколько шагов союзник уже стоит у павшей карты (`coop::revive`).
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub revive: u16,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -941,6 +948,12 @@ pub struct State {
     pub boss_at: u32,
     /// Числа, с которыми партия началась (`Setup::balance`, поправленные
     /// хардом). Идущая партия доигрывается с ними, что бы ни сохранил админ.
+    /// Совместная партия: экономика каждого места. Пусто — одиночная партия.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub players: Vec<coop::Econ>,
+    /// Место, чья экономика сейчас подставлена в поля (`coop::with_seat`). В сохранении не бывает.
+    #[serde(skip)]
+    pub seat: Option<u8>,
     #[serde(default, skip_serializing_if = "is_light")]
     pub balance: std::sync::Arc<balance::Balance>,
 }
@@ -1068,6 +1081,10 @@ pub enum Event {
     Placed { land: LandKind, cx: u8, cy: u8 },
     Repaired { amount: i32, price: i32 },
     SquadHealed { price: i32 },
+    /// Совместная партия: союзник `by` возродил павшую карту `slot`.
+    Revived { slot: u8, by: u8, hp: i32 },
+    /// Совместная партия: место `from` передало месту `to` пыль.
+    Gifted { from: u8, to: u8, amount: i32 },
     Replaced { slot: u8, price: i32 },
     PuddleMade { x: i32, y: i32 },
     LampBroken { id: u32 },
@@ -1314,6 +1331,7 @@ fn fighter(room: Room, slot: u8, card: Member, m: &Mods, quick: u8, b: &balance:
         menu: Vec::new(),
         banned: Vec::new(),
         weapons: Vec::new(),
+        revive: 0,
     };
     refit(&mut f, m, quick, b);
     f
@@ -1328,10 +1346,12 @@ pub fn new_game(setup: &Setup) -> State {
         room = room.lowered();
     }
     let mut bal = setup.balance.clone().clamped().for_play(setup.hard);
+    // Совместная партия: по карте на место; оружие включено так же, как в одиночной (у каждого места своё).
+    let seats = if setup.seats >= 1 { (setup.seats as usize).min(coop::SEATS_MAX).min(setup.squad.len()) } else { 0 };
     let squad: Vec<Fighter> = setup
         .squad
         .iter()
-        .take(3)
+        .take(if seats >= 1 { seats } else { 3 })
         .enumerate()
         .map(|(i, c)| {
             let mut c = c.clone();
@@ -1353,10 +1373,18 @@ pub fn new_game(setup: &Setup) -> State {
         plan = waves::endless(&plan, bal.effects.endless_waves.clamp(1, 60) as usize, bal.effects.endless_count_step);
     }
     let mut work_health = setup.work.health;
+    if seats >= 2 {
+        work_health = work_health * if seats == 2 { bal.coop.work_pair } else { bal.coop.work_trio } / 100;
+    }
     if let Some(c) = setup.condition {
         condition::apply(c, &mut bal, &mut plan, &mut work_health);
     }
     let extra_points = condition::extra_points(setup.condition, &bal);
+    let players: Vec<coop::Econ> = if seats >= 1 {
+        (0..seats).map(|_| coop::Econ { connected: true, extra_points, ..Default::default() }).collect()
+    } else {
+        Vec::new()
+    };
     let max = work_health.max(1);
     let squad_len = squad.len();
     let mut s = State {
@@ -1403,7 +1431,7 @@ pub fn new_game(setup: &Setup) -> State {
         bonuses: Vec::new(),
         endless: setup.endless,
         condition: setup.condition,
-        extra_points,
+        extra_points: if seats >= 1 { 0 } else { extra_points },
         free_points: 0,
         work_base: max,
         lands: Vec::new(),
@@ -1433,6 +1461,8 @@ pub fn new_game(setup: &Setup) -> State {
         spawn_warn: if setup.hard { bal.hard.spawn_warn.max(0) as u32 } else { 0 },
         boss_every: if setup.hard { bal.hard.boss_every.clamp(1, 255) as u8 } else { 0 },
         boss_at: if setup.hard { bal.hard.boss_at.max(0) as u32 } else { 0 },
+        players,
+        seat: None,
         balance: std::sync::Arc::new(bal),
     };
     if setup.condition.is_some() {
@@ -1446,14 +1476,17 @@ pub fn new_game(setup: &Setup) -> State {
 /// Расписание волны с учётом харда.
 fn wave_groups(s: &State, wave: u8) -> Vec<waves::Group> {
     let groups = s.plan.get(wave as usize).cloned().unwrap_or_default();
-    if s.hard { waves::harder(&groups, s.balance.hard.count_percent) } else { groups }
+    let groups = if s.hard { waves::harder(&groups, s.balance.hard.count_percent) } else { groups };
+    // Совместная партия: на нескольких игроков вредителей больше.
+    let more = coop::count_percent(s);
+    if more == 100 { groups } else { waves::harder(&groups, more) }
 }
 
 /// Начать следующую волну. Павшие встают с половиной здоровья, стоявшие
 /// сохраняют своё; все карты возвращаются на свои места; здоровье работы не
 /// меняется. Пока награда не взята, волна не начинается.
 pub fn begin_wave(mut s: State) -> (State, Vec<Event>) {
-    if s.phase != Phase::Ready || !s.offer.is_empty() {
+    if s.phase != Phase::Ready || !s.offer.is_empty() || s.players.iter().any(|e| !e.offer.is_empty()) {
         return (s, Vec::new());
     }
     for f in &mut s.squad {
@@ -1466,6 +1499,7 @@ pub fn begin_wave(mut s: State) -> (State, Vec<Event>) {
         }
         f.ready = [0; 3];
         f.cooldown = 0;
+        f.revive = 0;
         (f.vx, f.vy, f.kx, f.ky) = (0, 0, 0, 0);
         f.still = 0;
         f.shield = 0;
@@ -1489,10 +1523,13 @@ pub fn begin_wave(mut s: State) -> (State, Vec<Event>) {
     s.shots.clear();
     s.puddles.clear();
     s.shop.clear();
+    for e in &mut s.players {
+        e.shop.clear();
+    }
     s.boss = None;
     s.boss_called = false;
     s.boss_next = boss::kind_in(&s, s.wave);
-    s.work_shield = s.mods.work_shield;
+    s.work_shield = coop::room_mods(&s).work_shield;
     s.spawns = if s.timed() {
         hard_spawns(&s)
     } else {
@@ -1505,7 +1542,8 @@ pub fn begin_wave(mut s: State) -> (State, Vec<Event>) {
     // Первое предложение — после трети опыта волны, а не после семи убийств:
     // в большой волне усиление выходит один-два раза, а не пять.
     let wave_xp = s.spawns.len() as u32 * u32::from(XP_PER_KILL);
-    s.xp_need = (wave_xp * XP_FIRST_SHARE / 100).clamp(u32::from(XP_FIRST), u32::from(u16::MAX)) as u16;
+    // Совместная партия без временных усилений: окно выбора остановило бы игру остальных мест.
+    s.xp_need = if s.players.is_empty() { (wave_xp * XP_FIRST_SHARE / 100).clamp(u32::from(XP_FIRST), u32::from(u16::MAX)) as u16 } else { 0 };
     s.phase = Phase::Fighting;
     let wave = s.wave;
     (s, vec![Event::WaveBegun { wave }])
@@ -1513,7 +1551,20 @@ pub fn begin_wave(mut s: State) -> (State, Vec<Event>) {
 
 // ── Шаг ─────────────────────────────────────────────────────────────────
 
-pub fn step(mut s: State, input: &Input) -> (State, Vec<Event>) {
+pub fn step(s: State, input: &Input) -> (State, Vec<Event>) {
+    run_step(s, std::slice::from_ref(input))
+}
+
+/// Шаг совместной партии: ввод каждого места по порядку (недостающие — без нажатий).
+/// У одиночной партии (`players` пуст) берётся только первый ввод, как у [`step`].
+pub fn step_coop(s: State, inputs: &[Input]) -> (State, Vec<Event>) {
+    run_step(s, inputs)
+}
+
+/// Один конвейер шага для обеих партий: от ввода зависит только стадия `play_input`.
+fn run_step(mut s: State, inputs: &[Input]) -> (State, Vec<Event>) {
+    let none = Input::default();
+    let input = inputs.first().unwrap_or(&none);
     let mut ev = Vec::new();
     if s.phase != Phase::Fighting {
         return (s, ev);
@@ -1527,16 +1578,28 @@ pub fn step(mut s: State, input: &Input) -> (State, Vec<Event>) {
     boss::call(&mut s, &mut ev);
     boss::act(&mut s, &mut ev);
     drift(&mut s);
-    play_input(&mut s, input, &mut ev);
+    if s.players.is_empty() {
+        play_input(&mut s, input, &mut ev);
+    } else {
+        coop_input(&mut s, inputs, &mut ev);
+    }
     fighters_strike(&mut s, &mut ev);
     move_shots(&mut s, &mut ev);
     weapons::zones(&mut s, &mut ev);
     pests_act(&mut s, &mut ev);
     ground_acts(&mut s, &mut ev);
-    boss::burn(&mut s, input, &mut ev);
+    let (quencher, quench_input) = quencher(&s, inputs);
+    s.control = quencher;
+    boss::burn(&mut s, &quench_input, &mut ev);
+    if !s.players.is_empty() {
+        s.control = 0;
+    }
     push_apart(&mut s);
     bury(&mut s, &mut ev);
     collect(&mut s, &mut ev);
+    if !s.players.is_empty() {
+        coop::revive(&mut s, &mut ev);
+    }
     weapons::collect(&mut s, &mut ev);
     queens(&mut s);
     offer_boost(&mut s, &mut ev);
@@ -1568,7 +1631,11 @@ pub(crate) fn scaled_hp(s: &State, kind: PestKind) -> i32 {
     if b.weapons.on != 0 {
         hp = hp * (100 + b.weapons.enemy_hp) / 100;
     }
-    if s.hard { hp * b.hard.hp_percent / 100 } else { hp }
+    let hp = if s.hard { hp * b.hard.hp_percent / 100 } else { hp };
+    match coop::hp_percent(s) {
+        100 => hp,
+        more => hp * more / 100,
+    }
 }
 
 fn spawn_due(s: &mut State, ev: &mut Vec<Event>) {
@@ -1819,6 +1886,48 @@ fn play_input(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
                 ev.push(Event::Switched { slot: next });
             }
     let c = s.control as usize;
+    move_squad(s, |i| if i == c { input.held } else { 0 });
+    play_actions(s, input, ev);
+}
+
+/// Ввод совместной партии: карты всех мест движутся по своим клавишам, затем
+/// каждое место по порядку жмёт свои способности (`s.control` — место, чей ввод).
+fn coop_input(s: &mut State, inputs: &[Input], ev: &mut Vec<Event>) {
+    // Место без связи: карту ведёт помощник-ИИ (стоит и бьёт сам, как помощник одиночной партии).
+    let inputs: Vec<Input> = (0..s.squad.len())
+        .map(|k| if s.players.get(k).is_some_and(|e| !e.connected) { coop::ai_input(s, k) } else { inputs.get(k).copied().unwrap_or_default() })
+        .collect();
+    let held: Vec<u8> = inputs.iter().map(|x| x.held).collect();
+    move_squad(s, |i| held[i]);
+    for k in 0..s.squad.len() {
+        let input = inputs[k];
+        s.control = k as u8;
+        play_actions(s, &input, ev);
+    }
+    s.control = 0;
+}
+
+/// Какое место гасит огонь работы: первое, чья карта у работы с прицелом на ней;
+/// нет такого — первое. В одиночной партии — управляемая карта и её ввод.
+fn quencher(s: &State, inputs: &[Input]) -> (u8, Input) {
+    let first = inputs.first().copied().unwrap_or_default();
+    if s.players.is_empty() {
+        return (s.control, first);
+    }
+    let bb = &s.balance.boss;
+    for (k, f) in s.squad.iter().enumerate() {
+        let input = inputs.get(k).copied().unwrap_or_default();
+        let (ax, ay) = clamp_room(s.room, input.aim_x, input.aim_y);
+        let at_work = !f.fallen && dist(f.x, f.y, s.room.cx(), s.room.cy()) <= WORK_RADIUS + FIGHTER_RADIUS + bb.quench_reach;
+        if at_work && dist(ax, ay, s.room.cx(), s.room.cy()) <= WORK_RADIUS + bb.quench_aim {
+            return (k as u8, input);
+        }
+    }
+    (0, first)
+}
+
+/// Движение карт: `held(i)` — зажатые клавиши карты `i`.
+fn move_squad(s: &mut State, held: impl Fn(usize) -> u8) {
     for (i, f) in s.squad.iter_mut().enumerate() {
         if f.fallen {
             (f.vx, f.vy) = (0, 0);
@@ -1826,17 +1935,18 @@ fn play_input(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
         }
         let mut dx = 0;
         let mut dy = 0;
-        if i == c {
-            if input.held & HELD_UP != 0 {
+        let held = held(i);
+        {
+            if held & HELD_UP != 0 {
                 dy -= 1;
             }
-            if input.held & HELD_DOWN != 0 {
+            if held & HELD_DOWN != 0 {
                 dy += 1;
             }
-            if input.held & HELD_LEFT != 0 {
+            if held & HELD_LEFT != 0 {
                 dx -= 1;
             }
-            if input.held & HELD_RIGHT != 0 {
+            if held & HELD_RIGHT != 0 {
                 dx += 1;
             }
         }
@@ -1858,7 +1968,11 @@ fn play_input(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
             (f.x, f.y) = off_work(s.room, x, y);
         }
     }
+}
 
+/// Нажатия управляемой карты `s.control`: особая способность, усиление, способности 1–3, оружие.
+fn play_actions(s: &mut State, input: &Input, ev: &mut Vec<Event>) {
+    let c = s.control as usize;
     weapons::drop_pressed(s, input, ev);
     if input.pressed & PRESS_SPECIAL != 0 {
         special(s, c, ev);
@@ -1997,7 +2111,7 @@ fn special(s: &mut State, c: usize, ev: &mut Vec<Event>) {
     let damage = f.hit * SPECIAL_DAMAGE_PERCENT / 100;
     s.charge = 0;
     ev.push(Event::Special { slot, x, y, radius: SPECIAL_RADIUS });
-    let m = s.mods.clone();
+    let m = coop::owner_mods(&s.mods, &s.players, s.seat, c).clone();
     let bal = s.balance.clone();
     let trace = s.trace;
     let r2 = i64::from(SPECIAL_RADIUS) * i64::from(SPECIAL_RADIUS);
@@ -2046,7 +2160,7 @@ pub fn auto_presses(s: &State, ax: i32, ay: i32) -> u8 {
             Action::Shot => aimed > 0 && i64::from(to_aim) <= shot_reach,
             Action::Throw => aimed > 0 && i64::from(to_aim) <= throw_reach,
             Action::Dash => aimed > 0 && to_aim <= 3400,
-            Action::Area => close(s.balance.abilities.area_radius + s.mods.area_extra),
+            Action::Area => close(s.balance.abilities.area_radius + coop::owner_mods(&s.mods, &s.players, s.seat, s.control as usize).area_extra),
             Action::Shield => close(s.balance.abilities.shield_radius - 500),
             Action::Slow => {
                 at_aim(i64::from(s.balance.abilities.slow_radius)).count() >= 2 || at_aim(NEAR_AIM).any(|p| p.kind == PestKind::Cat)
@@ -2085,7 +2199,7 @@ fn act(s: &mut State, c: usize, k: usize, ax: i32, ay: i32, ev: &mut Vec<Event>)
     let power = f.power[k];
     let hit = f.hit * power / 100;
     let slot = c as u8;
-    let m = s.mods.clone();
+    let m = coop::owner_mods(&s.mods, &s.players, s.seat, c).clone();
     let bal = s.balance.clone();
     let ab_own = shooter_abilities(s, c);
     let ab = &ab_own;
@@ -2412,7 +2526,8 @@ fn hurt_pest(p: &mut Pest, m: &Mods, b: &balance::Balance, by: Who, amount: i32,
 fn area_damage(s: &mut State, by: Who, x: i32, y: i32, r: i32, amount: i32, src: Src, ev: &mut Vec<Event>) {
     let r2 = (r as i64) * (r as i64);
     let tr = s.trace;
-    let (m, b) = (&s.mods, &s.balance);
+    let owner = if let Who::Fighter(k) = by { usize::from(k) } else { 0 };
+    let (m, b) = (coop::owner_mods(&s.mods, &s.players, s.seat, owner), &s.balance);
     for p in s.pests.iter_mut().filter(|p| dist2(p.x, p.y, x, y) <= r2) {
         hurt_pest(p, m, b, by, amount, true, src, tr, ev);
     }
@@ -2433,7 +2548,8 @@ fn fighters_strike(s: &mut State, ev: &mut Vec<Event>) {
             continue;
         }
         // Оружие в руках управляемой карты заменяет её обычный удар.
-        if i == s.control as usize && s.balance.weapons.on != 0 && weapons::replaces_blow(&f.weapons) {
+        // В совместной партии управляют все места, и у каждого оружие заменяет обычный удар.
+        if (i == s.control as usize || !s.players.is_empty()) && s.balance.weapons.on != 0 && weapons::replaces_blow(&f.weapons) {
             continue;
         }
         let (fx, fy, r) = (f.x, f.y, f.radius as i64);
@@ -2447,7 +2563,7 @@ fn fighters_strike(s: &mut State, ev: &mut Vec<Event>) {
             .min();
         if let Some((_, j)) = nearest {
             let (hit, period) = (s.squad[i].hit, s.squad[i].period);
-            hurt_pest(&mut s.pests[j], &s.mods, &s.balance, Who::Fighter(i as u8), hit, false, Src::Blow, s.trace, ev);
+            hurt_pest(&mut s.pests[j], coop::owner_mods(&s.mods, &s.players, s.seat, i), &s.balance, Who::Fighter(i as u8), hit, false, Src::Blow, s.trace, ev);
             s.squad[i].cooldown = period;
         }
     }
@@ -2518,7 +2634,7 @@ fn move_shots(s: &mut State, ev: &mut Vec<Event>) {
             let (px, py, pid) = (s.pests[i].x, s.pests[i].y, s.pests[i].id);
             let damage = weapons::hit_damage(s, sh, &s.pests[i]);
             let hp_before = s.pests[i].hp;
-            hurt_pest(&mut s.pests[i], &s.mods, &s.balance, by, damage, true, Src::Shot(sh.id), s.trace, ev);
+            hurt_pest(&mut s.pests[i], coop::owner_mods(&s.mods, &s.players, s.seat, sh.slot as usize), &s.balance, by, damage, true, Src::Shot(sh.id), s.trace, ev);
             if let Some((wk, _)) = weapons::decode(sh.weapon) {
                 weapons::credit(s, wk, hp_before, s.pests[i].hp);
             }
@@ -2549,7 +2665,7 @@ fn move_shots(s: &mut State, ev: &mut Vec<Event>) {
                         .map(|(j, _)| j);
                     let Some(j) = next else { break };
                     let (qx, qy, qid) = (s.pests[j].x, s.pests[j].y, s.pests[j].id);
-                    hurt_pest(&mut s.pests[j], &s.mods, &s.balance, by, dmg.max(1), true, Src::Chain(sh.id), s.trace, ev);
+                    hurt_pest(&mut s.pests[j], coop::owner_mods(&s.mods, &s.players, s.seat, sh.slot as usize), &s.balance, by, dmg.max(1), true, Src::Chain(sh.id), s.trace, ev);
                     ev.push(Event::ShotFx { kind: ShotFxKind::Chain, x: cx, y: cy, x2: qx, y2: qy });
                     seen.push(qid);
                     (cx, cy) = (qx, qy);
@@ -2767,7 +2883,7 @@ fn pests_act(s: &mut State, ev: &mut Vec<Event>) {
                 Target::Dust(_) | Target::Weapon(_) => 250,
             };
         let taped = !n.flies && on_land(s.room, &s.lands, px, py, LandKind::Tape).is_some();
-        let cat_slow = if kind == PestKind::Cat { s.mods.cat_slow } else { 0 };
+        let cat_slow = if kind == PestKind::Cat { coop::room_mods(s).cat_slow } else { 0 };
         let p = &mut s.pests[j];
         (p.wx, p.wy) = (wx, wy);
         p.cooldown = p.cooldown.saturating_sub(1);
@@ -2910,13 +3026,14 @@ fn strike(s: &mut State, j: usize, target: Target, ev: &mut Vec<Event>) {
                 f.kx += dx / 3;
                 f.ky += dy / 3;
             }
+            let owner_m = coop::owner_mods(&s.mods, &s.players, s.seat, i as usize).clone();
             if reflected > 0 {
-                let m = s.mods.clone();
+                let m = owner_m.clone();
                 hurt_pest(&mut s.pests[j], &m, &bal, Who::Fighter(i), reflected, false, Src::Reflect, s.trace, ev);
             }
-            let thorns = s.mods.thorns;
+            let thorns = owner_m.thorns;
             if thorns > 0 {
-                let m = s.mods.clone();
+                let m = owner_m.clone();
                 hurt_pest(&mut s.pests[j], &m, &bal, Who::Fighter(i), thorns, false, Src::Thorns, s.trace, ev);
             }
         }
@@ -2963,6 +3080,7 @@ fn hurt_work(s: &mut State, amount: i32, by: Who, x: i32, y: i32, ev: &mut Vec<E
 /// Луч солнца идёт от окна к работе по прямой и жжёт её, пока на линии между
 /// окном и работой не встанет карта (на `BEAM_OUT` шагов) или ширма (сразу).
 fn beam_act(s: &mut State, j: usize, ev: &mut Vec<Event>) {
+    let beam_slow = coop::room_mods(s).beam_slow;
     let bal = s.balance.clone();
     let n = bal.pest(PestKind::Sunbeam);
     let (px, py) = (s.pests[j].x, s.pests[j].y);
@@ -2984,7 +3102,7 @@ fn beam_act(s: &mut State, j: usize, ev: &mut Vec<Event>) {
     let reach = n.range + WORK_RADIUS;
     let d = dist(px, py, s.room.cx(), s.room.cy());
     if d > reach + ARRIVED {
-        let speed = (n.speed / (1 + s.mods.beam_slow) * i32::from(p.speed) / 100).max(1);
+        let speed = (n.speed / (1 + beam_slow) * i32::from(p.speed) / 100).max(1);
         let (dx, dy) = toward(px, py, s.room.cx(), s.room.cy(), speed.min(d - reach));
         (p.x, p.y) = (px + dx, py + dy);
         return;
@@ -3010,7 +3128,7 @@ fn ground_acts(s: &mut State, ev: &mut Vec<Event>) {
             (l.id, x, y)
         })
         .collect();
-    let m = s.mods.clone();
+    let m = coop::room_mods(s);
     let bal = s.balance.clone();
     let mut made = Vec::new();
     let at_work = |p: &Pest| dist(p.x, p.y, s.room.cx(), s.room.cy()) <= WORK_RADIUS + bal.pests.damp_range;
@@ -3271,9 +3389,10 @@ fn queens(s: &mut State) {
 
 /// Пыль с пола попала в запас.
 fn take_drop(s: &mut State, d: &DustPile, ev: &mut Vec<Event>) {
-    s.dust += d.amount;
-    s.dust_earned += d.amount;
-    ev.push(Event::Collected { slot: s.control, amount: d.amount, x: d.x, y: d.y });
+    // Совместная партия: пыль, которую никто не поднял, достаётся ближайшей карте.
+    let slot = if s.players.is_empty() { s.control } else { coop::nearest_seat(s, d.x, d.y) as u8 };
+    coop::credit(s, usize::from(slot), d.amount);
+    ev.push(Event::Collected { slot, amount: d.amount, x: d.x, y: d.y });
 }
 
 /// Подбор пыли: карта подошла близко — взяла; рядом — пыль сама тянется;
@@ -3306,8 +3425,7 @@ fn collect(s: &mut State, ev: &mut Vec<Event>) {
     }
     s.drops = kept;
     for (slot, d) in taken {
-        s.dust += d.amount;
-        s.dust_earned += d.amount;
+        coop::credit(s, usize::from(slot), d.amount);
         ev.push(Event::Collected { slot, amount: d.amount, x: d.x, y: d.y });
     }
 }
@@ -3325,7 +3443,7 @@ fn collect_all(s: &mut State, ev: &mut Vec<Event>) {
 }
 
 fn bury(s: &mut State, ev: &mut Vec<Event>) {
-    let bonus = s.mods.dust_per_kill;
+    let bonus = coop::room_mods(s).dust_per_kill;
     let bal = s.balance.clone();
     let hard = s.timed();
     let mut fallen: Vec<(i32, i32, i32)> = Vec::new();
@@ -3384,7 +3502,8 @@ fn bury(s: &mut State, ev: &mut Vec<Event>) {
             ev.push(Event::Fell { slot: f.slot });
         }
     }
-    if s.squad.get(s.control as usize).is_some_and(|f| f.fallen)
+    if s.players.is_empty()
+        && s.squad.get(s.control as usize).is_some_and(|f| f.fallen)
         && let Some(next) = next_alive(s, s.control) {
             s.control = next;
             ev.push(Event::Switched { slot: next });
@@ -3457,8 +3576,7 @@ fn settle(s: &mut State, ev: &mut Vec<Event>) {
         if s.timed() {
             dust = dust * s.balance.hard.dust_percent / 100;
         }
-        s.dust += dust;
-        s.dust_earned += dust;
+        coop::credit_each(s, dust);
         s.shots.clear();
         s.puddles.clear();
         s.wave += 1;
@@ -3468,23 +3586,47 @@ fn settle(s: &mut State, ev: &mut Vec<Event>) {
             ev.push(Event::Won);
         } else {
             s.phase = Phase::Ready;
-            for f in &mut s.squad {
-                f.points = f.points.saturating_add(1 + s.extra_points);
-                f.retaken = false;
-            }
-            s.more_used = 0;
-            let every = s.balance.upgrades.free_every.clamp(1, 255) as u8;
-            if (cleared + 1) % every == 0 {
-                s.free_points = s.free_points.saturating_add(1);
-            }
-            for i in 0..s.squad.len() {
-                roll_menu(s, i, &[]);
-            }
             let l = &s.balance.lands;
-            let more = l.picks_per_wave + l.picks_boss_bonus * i32::from(boss_wave(s, cleared)) + i32::from(s.mods.extra_lands);
+            let extra_lands = if s.players.is_empty() { i32::from(s.mods.extra_lands) } else { s.players.iter().map(|e| i32::from(e.mods.extra_lands)).sum() };
+            let more = l.picks_per_wave + l.picks_boss_bonus * i32::from(boss_wave(s, cleared)) + extra_lands;
             s.land_picks = (i32::from(s.land_picks) + more).clamp(0, l.picks_max.max(0)) as u8;
-            s.offer = roll_offer(s);
-            s.shop = roll_shop(s);
+            if s.players.is_empty() {
+                for f in &mut s.squad {
+                    f.points = f.points.saturating_add(1 + s.extra_points);
+                    f.retaken = false;
+                }
+                s.more_used = 0;
+                let every = s.balance.upgrades.free_every.clamp(1, 255) as u8;
+                if (cleared + 1) % every == 0 {
+                    s.free_points = s.free_points.saturating_add(1);
+                }
+                for i in 0..s.squad.len() {
+                    roll_menu(s, i, &[]);
+                }
+            } else {
+                // Совместная партия: каждому месту — свои очки, своё предложение и свой «Магазин».
+                for k in 0..s.players.len() {
+                    coop::with_seat(s, k, |s| {
+                        let extra = s.extra_points;
+                        let f = &mut s.squad[k];
+                        f.points = f.points.saturating_add(1 + extra);
+                        f.retaken = false;
+                        s.more_used = 0;
+                        let every = s.balance.upgrades.free_every.clamp(1, 255) as u8;
+                        if (cleared + 1) % every == 0 {
+                            s.free_points = s.free_points.saturating_add(1);
+                        }
+                        roll_menu(s, k, &[]);
+                        s.offer = roll_offer(s);
+                        s.shop = roll_shop(s);
+                    });
+                    s.players[k].gifted_wave = 0;
+                }
+            }
+            if s.players.is_empty() {
+                s.offer = roll_offer(s);
+                s.shop = roll_shop(s);
+            }
         }
     }
 }
@@ -3534,7 +3676,9 @@ fn roll_offer(s: &mut State) -> Vec<Reward> {
 /// и дальше идёт своим ходом.
 fn offer_rng(s: &mut State) -> u64 {
     if s.offer_seed == 0 {
-        s.offer_seed = s.seed ^ 0x5F37_59DF_5F37_59DF | 1;
+        // Место 0 берёт то же зерно, что одиночная партия; остальные — своё.
+        let mix = s.seat.map_or(0, |k| u64::from(k).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        s.offer_seed = s.seed ^ 0x5F37_59DF_5F37_59DF ^ mix | 1;
     }
     s.offer_seed
 }
@@ -3562,8 +3706,11 @@ pub fn owned(s: &State, item: Item) -> u8 {
 /// до предела, не убранные.
 fn shop_pool(s: &State) -> Vec<Item> {
     let stack_max = s.balance.economy.stack_max.clamp(0, 255) as u8;
+    // На двоих и троих героя и помощников нет: у каждого места своя карта, такие предметы пропали бы зря.
+    let crowd = s.players.len() >= 2;
     shop::ALL
         .into_iter()
+        .filter(|&i| !(crowd && matches!(i, Item::HeroSpeed | Item::HeroHealth | Item::HelperReach | Item::HelperArmor)))
         .filter(|&i| item_open(s, i) && owned(s, i) < stack_max && !s.banned_items.contains(&i))
         .collect()
 }
@@ -3627,6 +3774,8 @@ pub enum Command {
     SellWeapon { slot: u8, index: u8 },
     /// Выбросить найденное оружие между волнами: слот свободен, пыль не возвращается.
     DiscardWeapon { slot: u8, index: u8 },
+    /// Совместная партия: передать пыль другому месту (только между волнами).
+    Gift { to: u8, amount: i32 },
 }
 
 /// Почему команда не прошла: слово для страницы и сервера.
@@ -3648,7 +3797,8 @@ fn pay(s: &mut State, price: i32) -> Result<(), Refusal> {
 /// волну): ступени этого уровня открываются сразу, числа пересчитываются.
 /// Уровень только растёт.
 pub fn level_up(s: &mut State, slot: u8, level: u8) {
-    let (m, q, b) = (s.mods.clone(), s.quick, s.balance.clone());
+    let m = coop::owner_mods(&s.mods, &s.players, s.seat, usize::from(slot)).clone();
+    let (q, b) = (coop::owner_quick(s.quick, &s.players, s.seat, usize::from(slot)), s.balance.clone());
     if let Some(f) = s.squad.get_mut(slot as usize) {
         let level = level.clamp(1, level::LEVEL_MAX);
         if level > f.card.level {
@@ -3660,9 +3810,11 @@ pub fn level_up(s: &mut State, slot: u8, level: u8) {
 }
 
 fn refit_all(s: &mut State) {
-    let (m, q, b) = (s.mods.clone(), s.quick, s.balance.clone());
-    for f in &mut s.squad {
-        refit(f, &m, q, &b);
+    let b = s.balance.clone();
+    for i in 0..s.squad.len() {
+        let m = coop::owner_mods(&s.mods, &s.players, s.seat, i).clone();
+        let q = coop::owner_quick(s.quick, &s.players, s.seat, i);
+        refit(&mut s.squad[i], &m, q, &b);
     }
 }
 
@@ -3688,13 +3840,13 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
                 Reward::Reach => s.mods.all_reach += r.reach,
                 Reward::Speed => s.mods.all_speed += r.speed,
                 Reward::Mending => {
-                    for f in &mut s.squad {
+                    for f in s.squad.iter_mut().filter(|f| s.seat.is_none_or(|k| f.slot == k)) {
                         f.fallen = false;
                         f.hp = f.max_hp;
                     }
                 }
                 Reward::Insight => {
-                    for f in &mut s.squad {
+                    for f in s.squad.iter_mut().filter(|f| s.seat.is_none_or(|k| f.slot == k)) {
                         f.points = f.points.saturating_add(1);
                     }
                 }
@@ -3882,13 +4034,15 @@ pub fn command(mut s: State, cmd: &Command) -> Result<(State, Vec<Event>), Refus
         Command::BuyWeapon { kind, slot, replace } => weapons::buy(&mut s, *kind, *slot, *replace)?,
         Command::DiscardWeapon { slot, index } => weapons::discard(&mut s, *slot, *index)?,
         Command::SellWeapon { slot, index } => weapons::sell(&mut s, *slot, *index)?,
+        Command::Gift { .. } => return Err("coopOnly"),
         Command::Heal => {
-            if s.squad.iter().all(|f| !f.fallen && f.hp >= f.max_hp) {
+            let mine = |f: &&Fighter| s.seat.is_none_or(|k| f.slot == k);
+            if s.squad.iter().filter(mine).all(|f| !f.fallen && f.hp >= f.max_hp) {
                 return Err("nobodyHurt");
             }
             let price = s.balance.economy.heal_price;
             pay(&mut s, price)?;
-            for f in &mut s.squad {
+            for f in s.squad.iter_mut().filter(|f| s.seat.is_none_or(|k| f.slot == k)) {
                 f.fallen = false;
                 f.hp = f.max_hp;
             }

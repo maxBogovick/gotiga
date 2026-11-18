@@ -229,6 +229,11 @@ pub struct PestSnap {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snap {
+    /// Совместная партия: место, чья экономика в снимке (в команде места); вне команды — `None` и суммы по местам.
+    #[serde(default)]
+    pub seat: Option<u8>,
+    #[serde(default)]
+    pub coop: bool,
     pub phase: Phase,
     pub work_hp: i32,
     pub work_max: i32,
@@ -301,15 +306,22 @@ pub fn fighter_snap(f: &crate::Fighter) -> FighterSnap {
     }
 }
 
+/// Число экономики: в совместной партии вне команды места — сумма мест, иначе поля `State`.
+fn total(s: &State, of: impl Fn(&crate::coop::Econ) -> i32, own: i32) -> i32 {
+    if s.players.is_empty() || s.seat.is_some() { own } else { s.players.iter().map(of).sum() }
+}
+
 pub fn snap(s: &State) -> Snap {
     Snap {
+        seat: s.seat,
+        coop: !s.players.is_empty(),
         phase: s.phase,
         work_hp: s.work.hp,
         work_max: s.work.max_hp,
         work_armor: s.work.armor,
         work_fire: s.work.fire,
-        dust: s.dust,
-        dust_earned: s.dust_earned,
+        dust: total(s, |e| e.dust, s.dust),
+        dust_earned: total(s, |e| e.dust_earned, s.dust_earned),
         charge: s.charge,
         xp: s.xp,
         streak: s.streak,
@@ -694,7 +706,7 @@ fn play_bot_inner(setup: &crate::Setup, profile: crate::bot::Profile, exercise: 
                 if exercise {
                     s = crate::bot::exercise_before(s, &mut rec);
                 }
-                s = crate::bot::between_recorded(s, profile, &mut rec);
+                s = crate::bot::between_coop_recorded(s, profile, &mut rec);
                 if exercise {
                     s = crate::bot::exercise_after(s, &mut rec);
                 }
@@ -706,8 +718,15 @@ fn play_bot_inner(setup: &crate::Setup, profile: crate::bot::Profile, exercise: 
                 }
             }
             Phase::Fighting => {
-                let i = crate::bot::input(&s);
-                let (next, ev) = crate::step(s, &i);
+                let (i, next, ev) = if s.players.is_empty() {
+                    let i = crate::bot::input(&s);
+                    let (next, ev) = crate::step(s, &i);
+                    (i, next, ev)
+                } else {
+                    let inputs: Vec<Input> = (0..s.squad.len()).map(|k| crate::bot::input_for(&s, k)).collect();
+                    let (next, ev) = crate::step_coop(s, &inputs);
+                    (inputs[0], next, ev)
+                };
                 rec.step(&i, &next, &ev);
                 s = next;
                 if s.tick >= crate::replay::MAX_WAVE_STEPS {

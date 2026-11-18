@@ -7,6 +7,7 @@ import type {
     BalanceSaveResult,
     BalanceView,
     BatchSummary,
+    CoopRoomSummary,
     DefenceCommand,
     DefenceHome,
     DefenceChange,
@@ -4321,6 +4322,50 @@ export const api = {
 
     async abandonDefenceRun(sessionToken: string, runId: string): Promise<DefenceRun> {
         return runCall(sessionToken, `/battles/defence/runs/${runId}/abandon`, {});
+    },
+
+    // ── «Оборона работы» вместе (§ 32) ───────────────────────────────────
+
+    /** Открытые совместные партии: ещё не начаты и ждут игроков. */
+    async coopList(sessionToken: string): Promise<CoopRoomSummary[]> {
+        return webFetch('/battles/defence/coop', { headers: { Authorization: `Bearer ${sessionToken}` } });
+    },
+
+    /** Создать партию; создатель садится первым и становится организатором. */
+    async coopCreate(sessionToken: string, body: { figurineId: string; hard: boolean; cardId?: string | null; password?: string | null }): Promise<{ id: string; code: string }> {
+        return runCall(sessionToken, '/battles/defence/coop', body);
+    },
+
+    /** Войти по номеру или коду приглашения. Пароль — в теле, не в адресе. */
+    async coopJoin(sessionToken: string, key: string, body: { cardId?: string | null; password?: string | null }): Promise<{ id: string }> {
+        return runCall(sessionToken, `/battles/defence/coop/${encodeURIComponent(key)}/join`, body);
+    },
+
+    /** Ещё одно место на этом экране (карта гостя, без награды); добавленных может быть два. */
+    async coopLocal(sessionToken: string, roomId: string): Promise<{ ok: boolean }> {
+        return runCall(sessionToken, `/battles/defence/coop/${roomId}/local`, {});
+    },
+
+    /** Убрать добавленное место этого экрана по его номеру (только в ожидании). */
+    async coopLocalRemove(sessionToken: string, roomId: string, seat: number): Promise<{ ok: boolean }> {
+        return runCall(sessionToken, `/battles/defence/coop/${roomId}/local/remove`, { seat });
+    },
+
+    /** Имя добавленного места этого экрана по его номеру (только в ожидании). */
+    async coopLocalName(sessionToken: string, roomId: string, seat: number, name: string): Promise<{ ok: boolean }> {
+        return runCall(sessionToken, `/battles/defence/coop/${roomId}/local/name`, { seat, name });
+    },
+
+    /** Сменить карту своего места или добавленного места этого экрана (`local` и его номер `seat`); `card` — слаг карты. */
+    async coopCard(sessionToken: string, roomId: string, body: { card: string; local: boolean; seat?: number }): Promise<{ ok: boolean }> {
+        return runCall(sessionToken, `/battles/defence/coop/${roomId}/card`, body);
+    },
+
+    /** Адрес соединения партии (`ws:` или `wss:`); ключ входа уходит первым сообщением, а не в адрес. */
+    coopSocketUrl(roomId: string, watch = false): string {
+        const base = webApiBase();
+        const abs = base.startsWith('http') ? base : `${typeof location === 'undefined' ? '' : location.origin}${base}`;
+        return `${abs.replace(/^http/, 'ws')}/battles/defence/coop/${roomId}/${watch ? 'watch' : 'ws'}`;
     },
 
     /** Незаконченный забег человека; null — его нет. */

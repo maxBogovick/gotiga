@@ -15,7 +15,7 @@ battle-core = { path = "../battle-core" }
 # «Оборона работы»: тот же движок, что в браузере (WebAssembly), — сервер
 # переигрывает им записи нажатий волн.
 defence-core = { path = "../defence-core" }
-axum = { version = "0.7", features = ["multipart"] }
+axum = { version = "0.7", features = ["multipart", "ws"] }
 tokio = { version = "1.0", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -70,6 +70,9 @@ rust-stemmers = "1.2.0"
 [dev-dependencies]
 sqlx = { version = "0.7", features = ["runtime-tokio-rustls", "postgres", "uuid", "chrono", "migrate", "macros"] }
 reqwest = { version = "0.11", features = ["json", "rustls-tls", "multipart"], default-features = false }
+# Сквозные проверки «Обороны работы» вместе: настоящее WebSocket-соединение (`tests/defence_coop.rs`).
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
 
 # Отладочная сборка на macOS по умолчанию оставляет в target/debug/deps все
 # промежуточные `.o` (сотни тысяч файлов). Строки кода для бэктрейсов остаются,

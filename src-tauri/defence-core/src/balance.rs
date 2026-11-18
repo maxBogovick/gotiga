@@ -184,7 +184,7 @@ knobs! {
         period_1 = 120, Steps, 30, 300, 1, 5000, "Шагов между лучами в первой фазе";
         period_2 = 90, Steps, 30, 300, 1, 5000, "Шагов между лучами во второй фазе";
         period_3 = 60, Steps, 20, 300, 1, 5000, "Шагов между лучами в третьей фазе";
-        queue = 3, Count, 1, 6, 1, 10, "Сколько ближайших лучей видно заранее";
+        lap = 600, Steps, 150, 3000, 30, 20000, "За сколько шагов босс проезжает полный круг по комнате";
         last_phase_beams = 2, Count, 1, 4, 1, 8, "Сколько лучей сразу в последней фазе (после первой волны)";
         first_wave_speed = 70, Percent, 30, 150, 10, 500, "Скорость лучей в первой волне, %";
         beam_speed = 100, Percent, 30, 200, 10, 500, "Скорость лучей босса в остальных волнах, %";
@@ -535,6 +535,28 @@ knobs! {
 }
 
 knobs! {
+    /// Совместная партия (`coop.rs`): сколько прибавляется вредителей и их здоровья на двоих и троих, возрождение, передача пыли, награды сервера.
+    CoopBalance, "coop" {
+        count_pair = 150, Percent, 100, 250, 50, 500, "Размер групп вредителей на двоих, %";
+        count_trio = 200, Percent, 100, 300, 50, 500, "Размер групп вредителей на троих, %";
+        hp_pair = 200, Percent, 100, 250, 50, 500, "Здоровье вредителей на двоих, %";
+        hp_trio = 245, Percent, 100, 300, 50, 500, "Здоровье вредителей на троих, %";
+        hard_hp_pair = 110, Percent, 50, 250, 20, 500, "Хард на двоих: ещё прибавка к здоровью вредителей, %";
+        hard_hp_trio = 140, Percent, 50, 250, 20, 500, "Хард на троих: ещё прибавка к здоровью вредителей, %";
+        work_pair = 110, Percent, 100, 200, 50, 400, "Здоровье работы на двоих, %";
+        work_trio = 120, Percent, 100, 250, 50, 400, "Здоровье работы на троих, %";
+        revive_steps = 90, Steps, 30, 300, 10, 900, "Сколько шагов союзнику стоять рядом с павшей картой, чтобы её возродить";
+        revive_range = 1500, Milli, 500, 3000, 200, 6000, "Как близко к павшей карте должен стоять союзник";
+        revive_percent = 40, Percent, 10, 100, 1, 100, "Сколько здоровья у карты, возрождённой союзником, %";
+        revive_decay = 2, Count, 0, 10, 0, 50, "На сколько шагов в шаг убывает ход возрождения, когда рядом никого нет";
+        gift_wave = 60, Dust, 0, 300, 0, 2000, "Сколько пыли игрок может передать другим за одну паузу между волнами";
+        gift_game = 200, Dust, 0, 1000, 0, 5000, "Сколько пыли игрок может передать другим за партию";
+        dust_percent = 60, Percent, 0, 100, 0, 300, "Пыль в кошелёк за совместную партию, % от одиночной (считает сервер)";
+        xp_percent = 60, Percent, 0, 100, 0, 300, "Опыт карт за совместную партию, % от одиночной (считает сервер)";
+    }
+}
+
+knobs! {
     /// Оружие: подбирается с пола, стреляет само вместо обычного удара, кончается (`weapons.rs`).
     WeaponsBalance, "weapons" {
         on = 1, Count, 0, 1, 0, 1, "Оружие включено: 0 — нет, 1 — да";
@@ -688,6 +710,7 @@ pub struct Balance {
     pub effects: EffectsBalance,
     pub upgrades: UpgradesBalance,
     pub weapons: WeaponsBalance,
+    pub coop: CoopBalance,
 }
 
 impl Balance {
@@ -707,6 +730,7 @@ impl Balance {
         EffectsBalance::fields(&mut out);
         UpgradesBalance::fields(&mut out);
         WeaponsBalance::fields(&mut out);
+        CoopBalance::fields(&mut out);
         out
     }
 
@@ -725,6 +749,7 @@ impl Balance {
         self.effects.clamp_hard();
         self.upgrades.clamp_hard();
         self.weapons.clamp_hard();
+        self.coop.clamp_hard();
     }
 
     /// Число по пути вида `boss.beamLife`.
@@ -744,6 +769,7 @@ impl Balance {
             "effects" => self.effects.get(key),
             "upgrades" => self.upgrades.get(key),
             "weapons" => self.weapons.get(key),
+            "coop" => self.coop.get(key),
             _ => None,
         }
     }
@@ -765,6 +791,7 @@ impl Balance {
             "effects" => self.effects.set(key, v),
             "upgrades" => self.upgrades.set(key, v),
             "weapons" => self.weapons.set(key, v),
+            "coop" => self.coop.set(key, v),
             _ => false,
         }
     }

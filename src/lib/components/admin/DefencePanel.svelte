@@ -47,7 +47,7 @@
 
   /** Настройки, как они на сервере. Черновик «Рубильника и чисел» — `basic`. */
   let server = $state<DefenceSettings | null>(null);
-  let basic = $state<Basic>({ enabled: false, dailyDustCap: 60, guestWaves: 3, cameraZoom: 100, shakePercent: 40, guestCards: [], protocol: false, hardOpen: false });
+  let basic = $state<Basic>({ enabled: false, dailyDustCap: 60, guestWaves: 3, cameraZoom: 100, shakePercent: 40, guestCards: [], protocol: false, hardOpen: false, coopEnabled: false });
   let cards = $state<BattleCard[]>([]);
   let builtInWaves = $state<Group[][]>([]);
   let section = $state<Section>('settings');
@@ -59,7 +59,7 @@
   let logRef = $state<ChangeLog>();
   let effectsRef = $state<EffectsForm>();
 
-  const pick = (s: DefenceSettings): Basic => ({ enabled: s.enabled, dailyDustCap: s.dailyDustCap, guestWaves: s.guestWaves, cameraZoom: s.cameraZoom ?? 100, shakePercent: s.shakePercent ?? 40, guestCards: [...s.guestCards], protocol: s.protocol ?? false, hardOpen: s.hardOpen ?? false });
+  const pick = (s: DefenceSettings): Basic => ({ enabled: s.enabled, dailyDustCap: s.dailyDustCap, guestWaves: s.guestWaves, cameraZoom: s.cameraZoom ?? 100, shakePercent: s.shakePercent ?? 40, guestCards: [...s.guestCards], protocol: s.protocol ?? false, hardOpen: s.hardOpen ?? false, coopEnabled: s.coopEnabled ?? false });
   const savedBasic = $derived(server ? pick(server) : basic);
   const settingsDirty = $derived(!!server && JSON.stringify(basic) !== JSON.stringify(savedBasic));
   const marks = $derived<Record<Section, string>>({

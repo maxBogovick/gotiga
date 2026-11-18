@@ -1342,3 +1342,35 @@ fn replacing_a_helper_with_fewer_slots_keeps_bought_weapons_or_pays_them_back() 
     assert_eq!(b.squad[1].weapons.len(), 1);
     assert!(b.dust > 100 - price, "проданное вернуло пыль");
 }
+
+/// Числа «Подготовки» совпадают с тем, что оружие делает в бою: урон одного болта равен показанному.
+#[test]
+fn the_numbers_shown_match_the_damage_dealt() {
+    let mut s = arena(true);
+    let full = s.balance.weapons.crossbow_charges as u16;
+    s.squad[0].weapons.push(Held { kind: WeaponKind::Crossbow, level: 2, charges: full, full, bought: false, wait: 0, heat: 0, aim: 0, paid: 0, lent: 0 });
+    let shown = weapons::numbers(&s, 0);
+    assert_eq!(shown.offers.len(), weapons::KINDS.len());
+    let held = &shown.held[0];
+    let hit = s.squad[0].hit;
+    let w = &s.balance.weapons;
+    assert_eq!(held.hit, hit * (w.crossbow_damage * (100 + w.level_damage) / 100) / 100);
+    assert_eq!(held.period, w.crossbow_period as u16);
+    // Купленное первого уровня слабее найденного.
+    let offer = shown.offers.iter().find(|n| n.kind == WeaponKind::Crossbow).unwrap();
+    assert_eq!(offer.hit, hit * w.crossbow_damage / 100 * w.bought_percent / 100);
+    // У магнита урона нет, у дробовика ударов столько, сколько осколков.
+    assert_eq!(shown.offers.iter().find(|n| n.kind == WeaponKind::Magnet).unwrap().hit, 0);
+    assert_eq!(shown.offers.iter().find(|n| n.kind == WeaponKind::Shotgun).unwrap().count, w.shotgun_pellets);
+    // Болт в бою несёт ровно показанный урон.
+    dummy(&mut s, 2000, 0, 100_000);
+    let (ax, ay) = (s.squad[0].x + 2000, s.squad[0].y);
+    for _ in 0..3 {
+        s = step(s, &Input { aim_x: ax, aim_y: ay, ..Input::default() }).0;
+        if let Some(sh) = s.shots.iter().find(|sh| sh.weapon != 0) {
+            assert_eq!(sh.damage, held.hit);
+            return;
+        }
+    }
+    panic!("арбалет не выстрелил");
+}

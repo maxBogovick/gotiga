@@ -59,6 +59,8 @@ const apiProxy = {
   "/api": {
     target: process.env.VITE_API_URL || "http://localhost:3000",
     changeOrigin: true,
+    // «Оборона работы» вместе: WebSocket партии идёт по тому же адресу /api.
+    ws: true,
   },
   "/static": {
     target: process.env.VITE_API_URL || "http://localhost:3000",

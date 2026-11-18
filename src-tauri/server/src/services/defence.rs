@@ -47,7 +47,7 @@ fn write_json<T: serde::Serialize>(v: &T) -> Result<String> {
 }
 
 
-fn read_unlocks(rows: &[(String, String)]) -> Vec<Unlock> {
+pub(super) fn read_unlocks(rows: &[(String, String)]) -> Vec<Unlock> {
     rows.iter().filter_map(|(k, v)| Unlock::from_row(k, v)).collect()
 }
 
@@ -232,12 +232,12 @@ impl AppService {
         Ok(self.balance_presets(self.repo.list_defence_balance_presets().await?))
     }
 
-    async fn defence_xp(&self, user_id: Uuid) -> Result<std::collections::HashMap<Uuid, u32>> {
+    pub(super) async fn defence_xp(&self, user_id: Uuid) -> Result<std::collections::HashMap<Uuid, u32>> {
         Ok(self.repo.defence_levels(user_id).await?.into_iter().map(|(id, xp)| (id, xp.max(0) as u32)).collect())
     }
 
     /// Карты, которые выходят в «Обороне работы»: те же, что выходят на поле.
-    async fn defence_shelf(&self) -> Result<Vec<BattleCardDto>> {
+    pub(super) async fn defence_shelf(&self) -> Result<Vec<BattleCardDto>> {
         Ok(self
             .list_battle_cards_public()
             .await?
@@ -247,7 +247,7 @@ impl AppService {
     }
 
     /// Отряд гостя: слаги из настроек, иначе три карты первого ранга.
-    fn guest_cards<'a>(settings: &DefenceSettings, shelf: &'a [BattleCardDto]) -> Vec<&'a BattleCardDto> {
+    pub(super) fn guest_cards<'a>(settings: &DefenceSettings, shelf: &'a [BattleCardDto]) -> Vec<&'a BattleCardDto> {
         let chosen: Vec<&BattleCardDto> = settings
             .guest_cards
             .iter()
@@ -396,6 +396,7 @@ impl AppService {
             guest,
             guest_waves: settings.guest_waves,
             hard_open: settings.hard_open,
+            coop_open: settings.coop_enabled,
             camera_zoom: settings.camera_zoom,
             shake_percent: settings.shake_percent,
             guest_cards: Self::guest_cards(&settings, &shelf).iter().map(|c| c.slug.clone()).collect(),
@@ -509,6 +510,7 @@ impl AppService {
             endless: req.endless && !guest,
             condition: req.condition.filter(|_| !guest),
             wave_limit: guest.then_some(settings.guest_waves),
+            seats: 0,
             trace: settings.protocol,
             room_percent: settings.camera_zoom,
             unlocked_items: unlocked

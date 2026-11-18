@@ -48,7 +48,7 @@ export interface Flash {
   y: number;
   /** Секунда появления (время страницы). */
   born: number;
-  kind: 'damage' | 'heal' | 'ring' | 'work' | 'combo' | 'arc';
+  kind: 'damage' | 'heal' | 'ring' | 'work' | 'combo' | 'arc' | 'flame';
   /** Цвет круга способности из пресета; нет — прежний. */
   color?: string;
   text?: string;
@@ -194,6 +194,7 @@ export function draw(ctx: CanvasRenderingContext2D, width: number, height: numbe
   ctx.restore();
   bossBar(ctx, v, k);
   lowHealth(ctx, v);
+  workDanger(ctx, v);
   chargeBar(ctx, v, k);
   weaponSlots(ctx, v, k);
   offscreenMarks(ctx, v, cam, k);
@@ -340,10 +341,16 @@ function work(ctx: CanvasRenderingContext2D, v: View) {
     ctx.fillRect(x, y, size, size);
   }
   ctx.restore();
-  ctx.strokeStyle = DARK;
-  ctx.lineWidth = 40;
+  const danger = v.state.work.maxHp > 0 && v.state.work.hp > 0 && v.state.work.hp / v.state.work.maxHp <= WORK_DANGER;
+  ctx.strokeStyle = danger ? '#c81e1e' : DARK;
+  ctx.lineWidth = danger ? 70 : 40;
+  if (danger) {
+    ctx.shadowColor = 'rgba(200,30,30,0.8)';
+    ctx.shadowBlur = v.still ? 160 : 120 + Math.sin(v.now * 6) * 80;
+  }
   roundRect(ctx, x, y, size, size, 90);
   ctx.stroke();
+  ctx.shadowBlur = 0;
   // Удар по работе: красная рамка на треть секунды.
   const hit = v.flashes.find((f) => f.kind === 'work' && v.now >= f.born && v.now - f.born < 0.35);
   if (hit) {
@@ -1014,6 +1021,53 @@ function placing(ctx: CanvasRenderingContext2D, p: { kind: LandKind; cx: number;
   ctx.restore();
 }
 
+const FLAME_SECONDS = 0.4;
+
+/** Струя пламени от `x1, y1` к `x2, y2`: конус из языков огня (жёлтый у карты, оранжевый, тёмно-красный на краю), искры. */
+function drawFlame(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, t: number, now: number, still: boolean) {
+  if (t < 0 || t > 1) return;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const fade = t < 0.15 ? t / 0.15 : 1 - (t - 0.15) / 0.85;
+  const n = 26;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < n; i++) {
+    // Каждый язык пламени: своя доля пути и своё боковое смещение, постоянные для струи.
+    const h = Math.sin((i + 1) * 12.9898 + Math.round(x1 + y1)) * 43758.5453;
+    const r = h - Math.floor(h);
+    const along = (i + r) / n;
+    const grow = along * Math.min(1, t * 3.5 + 0.35);
+    const wobble = still ? 0 : Math.sin(now * 28 + i * 1.7) * 0.18;
+    const side = (r - 0.5 + wobble) * along * 0.55 * len;
+    const px = x1 + ux * len * grow - uy * side;
+    const py = y1 + uy * len * grow + ux * side;
+    const rad = (110 + along * 330) * (0.7 + r * 0.6) * (1 - t * 0.35);
+    const g = ctx.createRadialGradient(px, py, 0, px, py, rad);
+    g.addColorStop(0, `rgba(255,235,150,${0.5 * fade * (1 - along * 0.5)})`);
+    g.addColorStop(0.4, `rgba(255,140,40,${0.38 * fade})`);
+    g.addColorStop(1, 'rgba(160,40,10,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Искры вылетают за край струи.
+  ctx.fillStyle = `rgba(255,214,120,${0.9 * fade})`;
+  for (let i = 0; i < 7; i++) {
+    const r = Math.abs(Math.sin((i + 3) * 78.233 + Math.round(y1))) ;
+    const along = 0.45 + r * 0.7;
+    const side = (Math.sin(i * 5.1 + t * 6) * 0.2 + (r - 0.5) * 0.3) * len * 0.5;
+    ctx.beginPath();
+    ctx.arc(x1 + ux * len * along * Math.min(1, t * 3 + 0.3) - uy * side, y1 + uy * len * along * Math.min(1, t * 3 + 0.3) + ux * side, 28 + r * 30, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 function flashes(ctx: CanvasRenderingContext2D, v: View, k: number) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1021,7 +1075,10 @@ function flashes(ctx: CanvasRenderingContext2D, v: View, k: number) {
     const age = (v.now - f.born) / FLASH_SECONDS;
     if (age < 0 || age > 1) continue;
     ctx.globalAlpha = 1 - age;
-    if (f.kind === 'arc' && f.x2 !== undefined && f.y2 !== undefined) {
+    if (f.kind === 'flame' && f.x2 !== undefined && f.y2 !== undefined) {
+      // Огнемёт: струя пламени, видна около 0,4 с.
+      drawFlame(ctx, f.x, f.y, f.x2, f.y2, (v.now - f.born) / FLAME_SECONDS, v.now, v.still);
+    } else if (f.kind === 'arc' && f.x2 !== undefined && f.y2 !== undefined) {
       // Цепь: молния от одного вредителя к другому; видна около 0,25 с, мерцает.
       drawBolt(ctx, f.x, f.y, f.x2, f.y2, { color: f.color ?? ACCENT, width: 110, alpha: Math.max(0, 1 - age * 3.6), now: v.now, seed: Math.round(f.x + f.y * 3), branches: 2 });
     } else if (f.kind === 'ring') {
@@ -1594,6 +1651,40 @@ function lowHealth(ctx: CanvasRenderingContext2D, v: View) {
   g.addColorStop(1, `rgba(176,57,43,${pulse})`);
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, ROOM_W, ROOM_H);
+}
+
+/** Порог опасности для работы: ниже этой доли здоровья работа и поле обведены красным. */
+const WORK_DANGER = 0.3;
+
+/** Здоровье работы ≤ 30 %: красная пульсирующая окантовка поля по периметру (мягкое свечение внутрь) и красная рамка на самой работе. */
+function workDanger(ctx: CanvasRenderingContext2D, v: View) {
+  const w = v.state.work;
+  if (v.state.phase !== 'fighting' || w.maxHp <= 0 || w.hp <= 0 || w.hp / w.maxHp > WORK_DANGER) return;
+  // Чем меньше здоровья, тем чаще и ярче пульс.
+  const low = 1 - w.hp / w.maxHp / WORK_DANGER;
+  const pulse = v.still ? 0.75 : 0.65 + Math.sin(v.now * (4 + low * 4)) * 0.25;
+  const edge = Math.min(ROOM_W, ROOM_H) * 0.07;
+  ctx.save();
+  // Свечение от краёв внутрь: четыре полосы-градиента.
+  const col = (a: number) => `rgba(200,30,30,${a})`;
+  const strips: [number, number, number, number, number, number, number, number][] = [
+    [0, 0, ROOM_W, edge, 0, 0, 0, edge],
+    [0, ROOM_H - edge, ROOM_W, edge, 0, ROOM_H, 0, ROOM_H - edge],
+    [0, 0, edge, ROOM_H, 0, 0, edge, 0],
+    [ROOM_W - edge, 0, edge, ROOM_H, ROOM_W, 0, ROOM_W - edge, 0],
+  ];
+  for (const [x, y, sw, sh, gx0, gy0, gx1, gy1] of strips) {
+    const g = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+    g.addColorStop(0, col(0.55 * pulse));
+    g.addColorStop(1, col(0));
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, sw, sh);
+  }
+  // Чёткая тонкая рамка по периметру.
+  ctx.strokeStyle = col(0.9 * pulse);
+  ctx.lineWidth = Math.max(40, edge * 0.12);
+  ctx.strokeRect(ctx.lineWidth / 2, ctx.lineWidth / 2, ROOM_W - ctx.lineWidth, ROOM_H - ctx.lineWidth);
+  ctx.restore();
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {

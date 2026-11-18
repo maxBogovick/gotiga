@@ -21,7 +21,7 @@ fn the_tables_agree_with_the_raw_events() {
                     downs += 1;
                     seen.insert(*id);
                 }
-                Body::Ev(Event::Spawned { id, .. }) => {
+                Body::Ev(Event::Spawned { id, .. } | Event::BossAppears { id, .. }) => {
                     seen.insert(*id);
                 }
                 Body::Ev(Event::Hit { to: Who::Work, amount, .. }) => to_work += amount,

@@ -261,6 +261,15 @@ pub fn router(service: AppService, config: Config, log_store: AdminLogStore) -> 
             .route("/battles/defence/runs/:id/command", post(handlers::defence_run_command))
             .route("/battles/defence/runs/:id/wave", post(handlers::finish_defence_wave))
             .route("/battles/defence/runs/:id/abandon", post(handlers::abandon_defence_run))
+            // «Вместе»: открытые партии, создание, вход по коду, второе место на экране, соединение.
+            .route("/battles/defence/coop", get(handlers::list_defence_coop).post(handlers::create_defence_coop))
+            .route("/battles/defence/coop/:key/join", post(handlers::join_defence_coop))
+            .route("/battles/defence/coop/:id/local", post(handlers::add_defence_coop_local))
+            .route("/battles/defence/coop/:id/local/remove", post(handlers::remove_defence_coop_local))
+            .route("/battles/defence/coop/:id/local/name", post(handlers::rename_defence_coop_local))
+            .route("/battles/defence/coop/:id/card", post(handlers::set_defence_coop_card))
+            .route("/battles/defence/coop/:id/ws", get(handlers::defence_coop_socket))
+            .route("/battles/defence/coop/:id/watch", get(handlers::defence_coop_watch_socket))
             .route("/battles/matches/:id", get(handlers::get_battle_match))
             .route(
                 "/battles/matches/:id/act",
@@ -945,6 +954,14 @@ pub fn router(service: AppService, config: Config, log_store: AdminLogStore) -> 
                     )),
             )
             // «Оборона работы»: рубильник и числа, работы, деревья карт, проба ботом.
+            .route(
+                "/admin/battles/defence/coop",
+                get(handlers::admin_list_defence_coop).route_layer(middleware::from_fn_with_state(config.clone(), auth_middleware)),
+            )
+            .route(
+                "/admin/battles/defence/coop/:id/close",
+                post(handlers::admin_close_defence_coop).route_layer(middleware::from_fn_with_state(config.clone(), auth_middleware)),
+            )
             .route(
                 "/admin/battles/defence/settings",
                 get(handlers::admin_get_defence_settings)

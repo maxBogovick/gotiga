@@ -176,6 +176,19 @@ export interface HeldWeapon {
   /** Уровни на эту волну от такого же оружия с пола. */
   lent?: number;
 }
+/** Числа оружия для одной карты (`weapons::numbers`): урон идёт от удара карты. */
+export interface WeaponNumbers {
+  kind: WeaponKind;
+  /** Урон одного удара по одной цели; 0 — урона нет (магнит). */
+  hit: number;
+  /** Ударов за выстрел. */
+  count: number;
+  /** Шагов между выстрелами. */
+  period: number;
+  /** Урон в секунду по одной цели, без пробивания, прыжков, лужи и нагрева. */
+  perSecond: number;
+}
+export interface CardWeaponNumbers { offers: WeaponNumbers[]; held: WeaponNumbers[] }
 /** Оружие на полу. */
 export interface WeaponDrop {
   id: number;
@@ -283,6 +296,10 @@ export interface Tally {
 }
 
 export interface DefenceState {
+  /** Совместная партия: экономика каждого места (`Econ` движка); у одиночной нет. */
+  players?: { dust: number; offer: string[]; [k: string]: unknown }[];
+  /** Числа баланса партии: у одиночной в состоянии, у совместной приходят отдельным сообщением. */
+  balance?: unknown;
   /** Протокол боя включён у этой партии: страница шлёт кадры и отпечатки состояния. */
   trace?: boolean;
   /** Итог партии; в старых партиях поля нет. */
@@ -390,8 +407,8 @@ export interface Boss {
   /** Шагов до ближайшего луча. */
   nextBeam: number;
   nextSummon: number;
-  /** Стороны ближайших лучей по порядку. */
-  queue: Side[];
+  /** Сколько тысячных босс прошёл по периметру. */
+  walk: number;
 }
 
 export type Who =
@@ -477,7 +494,9 @@ export type DefenceCommand =
   | { type: 'buyWeapon'; kind: WeaponKind; slot: number; replace?: number }
   | { type: 'sellWeapon'; slot: number; index: number }
   | { type: 'discardWeapon'; slot: number; index: number }
-  | { type: 'place'; land: LandKind; cx: number; cy: number };
+  | { type: 'place'; land: LandKind; cx: number; cy: number }
+  /** Совместная партия: передать пыль другому месту (только между волнами). */
+  | { type: 'gift'; to: number; amount: number };
 
 /** Оружие в «Магазине»: цена, закрыто ли печатью, с какой волны (с нуля) в продаже. */
 export interface WeaponOffer { kind: WeaponKind; price: number; sealed: boolean; /** 0 обычное, 1 редкое, 2 сильное. */ tier: number; from: number }
@@ -563,6 +582,8 @@ export interface DefenceHome {
   guestWaves: number;
   /** Хард открыт на любой работе (настройка в админке). */
   hardOpen?: boolean;
+  /** «Вместе» включено: в мастере есть вход в совместную партию. */
+  coopOpen?: boolean;
   /** Масштаб комнаты в процентах (100 — во всю сцену). */
   cameraZoom?: number;
   /** Сила тряски поля в процентах (0 — нет, 100 — полная). */
@@ -619,6 +640,8 @@ export interface DefenceSettings {
   protocol: boolean;
   /** Хард открыт сразу, без победы на спокойном. */
   hardOpen?: boolean;
+  /** Рубильник «Вместе»: совместные партии. */
+  coopEnabled?: boolean;
 }
 
 /** Сборка выстрела: числа выстрела (правила боя), вид снаряда и динамика (картинка). */
@@ -953,4 +976,47 @@ export interface ProtocolOneByOne {
   boosts: OneByOneCheck[];
   weapons: OneByOneCheck[];
   failed: number;
+}
+
+// ── «Вместе»: совместные партии (§ 32, `TASKS-DEFENCE-MULTIPLAYER.md`) ───────
+
+/** Открытая партия в списке: ещё не начата, есть свободные места. */
+export interface CoopRoomSummary {
+  id: string;
+  work: string;
+  hard: boolean;
+  taken: number;
+  seats: number;
+  locked: boolean;
+  organizer: string;
+}
+
+export interface CoopSeat {
+  seat: number;
+  /** Непрозрачная метка человека в партии: по ней страница находит свои места, когда номера сдвигаются. */
+  key: string;
+  /** Место, которое держит это: у своего — оно же; у второго на экране — место хозяина экрана. */
+  owner: number;
+  name: string;
+  card: string;
+  ready: boolean;
+  connected: boolean;
+  local: boolean;
+  guest: boolean;
+}
+
+/** Описание партии от сервера: места, организатор, фаза. */
+export interface CoopLobby {
+  id: string;
+  code: string;
+  phase: 'lobby' | 'playing' | 'won' | 'lost';
+  hard: boolean;
+  work: string;
+  organizer: number;
+  seats: CoopSeat[];
+  paused: string | null;
+  locked: boolean;
+  /** Места этого соединения (только в первом сообщении) и метка человека (`youKey`). */
+  you?: number[];
+  youKey?: string;
 }

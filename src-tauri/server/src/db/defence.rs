@@ -691,3 +691,109 @@ impl Repository {
         Ok(())
     }
 }
+
+impl Repository {
+    /// Партия между волнами: записать (или заменить).
+    pub async fn save_coop_room(&self, id: Uuid, data: &serde_json::Value) -> Result<()> {
+        sqlx::query(
+            "INSERT INTO defence_coop_rooms (id, data) VALUES ($1, $2)
+             ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW() WHERE NOT defence_coop_rooms.finished",
+        )
+        .bind(id)
+        .bind(data)
+        .execute(&self.pg_pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn finish_coop_room(&self, id: Uuid) -> Result<()> {
+        sqlx::query("UPDATE defence_coop_rooms SET finished = TRUE, updated_at = NOW() WHERE id = $1").bind(id).execute(&self.pg_pool).await?;
+        Ok(())
+    }
+
+    /// Незаконченные партии не старше суток: их поднимают после перезапуска.
+    pub async fn load_open_coop_rooms(&self) -> Result<Vec<serde_json::Value>> {
+        let rows: Vec<(serde_json::Value,)> =
+            sqlx::query_as("SELECT data FROM defence_coop_rooms WHERE NOT finished AND updated_at > NOW() - INTERVAL '24 hours'")
+                .fetch_all(&self.pg_pool)
+                .await?;
+        Ok(rows.into_iter().map(|r| r.0).collect())
+    }
+
+    /// Итог совместной партии для одного человека: пыль в кошелёк (в пределах суточного
+    /// предела режима, ключ — номер партии: повтор ничего не даёт), опыт его карты, победа
+    /// (открывает хард и печать, как в одиночной) и рекорд совместной партии. Возвращает
+    /// (сколько пыли записано, первая ли это победа на работе).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn finish_coop_seat(
+        &self,
+        user_id: Uuid,
+        room_id: Uuid,
+        dust: i32,
+        cap: i32,
+        xp: Option<(Uuid, i32)>,
+        win: Option<(Uuid, bool, Option<(String, String)>)>,
+        best: Option<(Uuid, bool, i16, i16)>,
+    ) -> Result<(i32, bool)> {
+        let mut tx = self.pg_pool.begin().await?;
+        // Одна выплата на человека и партию: повтор (после сбоя или перезапуска) ничего не даёт — ни пыли, ни опыта, ни победы.
+        let fresh = sqlx::query("INSERT INTO defence_coop_paid (room_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(room_id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if fresh == 0 {
+            return Ok((0, false));
+        }
+        let given = credit_defence_dust(&mut tx, user_id, dust, room_id, cap).await?;
+        if let Some((card_id, xp)) = xp.filter(|(_, x)| *x > 0) {
+            sqlx::query(
+                "INSERT INTO defence_card_levels (user_id, card_id, xp) VALUES ($1, $2, $3)
+                 ON CONFLICT (user_id, card_id) DO UPDATE
+                    SET xp = defence_card_levels.xp + EXCLUDED.xp, updated_at = NOW()",
+            )
+            .bind(user_id)
+            .bind(card_id)
+            .bind(xp)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let mut first_win = false;
+        if let Some((figurine_id, hard, unlock)) = &win {
+            let res = sqlx::query("INSERT INTO defence_wins (user_id, figurine_id, hard, run_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING")
+                .bind(user_id)
+                .bind(figurine_id)
+                .bind(hard)
+                .bind(room_id)
+                .execute(&mut *tx)
+                .await?;
+            first_win = res.rows_affected() > 0;
+            if let (true, Some((kind, key))) = (first_win, unlock) {
+                sqlx::query("INSERT INTO defence_unlocks (user_id, kind, key) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING")
+                    .bind(user_id)
+                    .bind(kind)
+                    .bind(key)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        if let Some((figurine_id, hard, stars, waves)) = best {
+            sqlx::query(
+                "INSERT INTO defence_coop_bests (user_id, figurine_id, hard, stars, waves) VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (user_id, figurine_id, hard) DO UPDATE
+                    SET stars = GREATEST(defence_coop_bests.stars, EXCLUDED.stars),
+                        waves = GREATEST(defence_coop_bests.waves, EXCLUDED.waves), updated_at = NOW()",
+            )
+            .bind(user_id)
+            .bind(figurine_id)
+            .bind(hard)
+            .bind(stars.clamp(0, 255))
+            .bind(waves.clamp(0, 255))
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok((given, first_win))
+    }
+}

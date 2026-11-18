@@ -12,6 +12,33 @@
 Новые работы, байки, карты и битвы в пункты не пишутся — сервер считает их
 сам по журналу.
 
+## 2026-11-16 · Оборона вместе
+
+### en
+new: Defend the Work together: up to three players in one game, each in their own browser or on one screen, with their own dust and shop
+new: Revive a fallen ally, pass dust to a teammate, watch a game by link; the organizer starts each wave
+better: A game between waves survives a server restart; rewards for playing together are smaller than alone
+
+### ru
+new: «Оборона работы» вместе: до трёх игроков в одной партии, каждый в своём браузере или все за одним экраном, у каждого своя пыль и свой «Магазин»
+new: Можно возродить павшего союзника, передать пыль товарищу и смотреть партию по ссылке; следующую волну начинает организатор
+better: Партия между волнами переживает перезапуск сервера; награды за игру вместе меньше, чем в одиночной
+
+### de
+new: Die Verteidigung des Werks zusammen: bis zu drei Spieler in einer Partie, jeder im eigenen Browser oder an einem Bildschirm, mit eigenem Staub und eigenem Laden
+new: Gefallene Verbündete wiederbeleben, Staub an Mitspieler geben, eine Partie per Link ansehen; der Organisator startet jede Welle
+better: Eine Partie zwischen den Wellen übersteht einen Serverneustart; Belohnungen im gemeinsamen Spiel sind kleiner als allein
+
+### es
+new: Defender la obra juntos: hasta tres jugadores en una partida, cada uno en su navegador o en una sola pantalla, con su propio polvo y su propia tienda
+new: Reanimar a un aliado caído, dar polvo a un compañero y mirar una partida por enlace; el organizador empieza cada oleada
+better: Una partida entre oleadas sobrevive a un reinicio del servidor; las recompensas jugando juntos son menores que solo
+
+### it
+new: Difendere l'opera insieme: fino a tre giocatori in una partita, ognuno nel proprio browser o su un solo schermo, con la propria polvere e il proprio negozio
+new: Rianimare un alleato caduto, dare polvere a un compagno e guardare una partita tramite link; l'organizzatore avvia ogni ondata
+better: Una partita tra le ondate sopravvive al riavvio del server; le ricompense giocando insieme sono minori che da soli
+
 ## 2026-11-03 · Забег
 
 ### en

@@ -127,6 +127,10 @@ pub struct DefenceSettings {
     pub protocol: bool,
     /// Хард открыт сразу: без первой победы на работе в спокойном режиме (гостю закрыт всё равно).
     pub hard_open: bool,
+    /// Рубильник «Вместе»: выключен — совместные партии не создаются и в них не входят.
+    pub coop_enabled: bool,
+    /// Сколько совместных партий может идти одновременно.
+    pub coop_max_rooms: u16,
 }
 
 /// Сборка выстрела (лаборатория выстрела в админке).
@@ -192,6 +196,8 @@ impl Default for DefenceSettings {
             card_weapon_slots: Default::default(),
             protocol: false,
             hard_open: false,
+            coop_enabled: false,
+            coop_max_rooms: 20,
         }
     }
 }
@@ -762,6 +768,8 @@ pub struct DefenceHomeDto {
     pub guest_waves: u8,
     /// Хард открыт на любой работе (настройка автора).
     pub hard_open: bool,
+    /// «Вместе» включено: на странице есть вход в совместную партию.
+    pub coop_open: bool,
     /// Масштаб комнаты на странице, в процентах.
     pub camera_zoom: u16,
     /// Сила тряски поля в процентах.

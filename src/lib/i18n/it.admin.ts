@@ -2701,6 +2701,8 @@ export const itAdmin: Record<AdminTranslationKey, string> = {
   adminDefenceProtocolOnText: 'le partite iniziate con questa opzione attiva vengono registrate e controllate (14 giorni). Attivala solo per te: riempie il database.',
   adminDefenceHardOpenLabel: 'Difficile aperto subito',
   adminDefenceHardOpenText: 'si può scegliere Difficile su qualsiasi opera senza averla difesa prima a Tranquillo. Gli ospiti non possono comunque.',
+  adminDefenceCoopOnLabel: 'Insieme',
+  adminDefenceCoopOnText: 'i giocatori possono creare partite cooperative e unirsi (fino a 3 giocatori). Disattivato per impostazione predefinita.',
   adminDefenceField_protocol: 'Protocollo di battaglia',
   adminDefenceProtocolRuns: 'Partite',
   adminDefenceProtocolRefresh: 'Aggiorna',

@@ -4,7 +4,7 @@
   import { t } from '$lib/i18n';
   import type { BattleCard } from '$lib/types/api';
 
-  export type Basic = { enabled: boolean; dailyDustCap: number; guestWaves: number; cameraZoom: number; shakePercent: number; guestCards: string[]; protocol: boolean; hardOpen: boolean };
+  export type Basic = { enabled: boolean; dailyDustCap: number; guestWaves: number; cameraZoom: number; shakePercent: number; guestCards: string[]; protocol: boolean; hardOpen: boolean; coopEnabled: boolean };
 
   let {
     draft = $bindable(),
@@ -42,6 +42,11 @@
   <label class="check">
     <input type="checkbox" bind:checked={draft.hardOpen} />
     <span><strong>{$t('adminDefenceHardOpenLabel')}</strong> — {$t('adminDefenceHardOpenText')}</span>
+  </label>
+
+  <label class="check">
+    <input type="checkbox" bind:checked={draft.coopEnabled} />
+    <span><strong>{$t('adminDefenceCoopOnLabel')}</strong> — {$t('adminDefenceCoopOnText')}</span>
   </label>
 
   <label class="num">

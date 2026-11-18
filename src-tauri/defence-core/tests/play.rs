@@ -765,7 +765,6 @@ fn boss_comes_only_after_the_pests_and_holds_the_wave() {
     assert!(boss_of(&s).is_some());
     assert!(ev.iter().any(|e| matches!(e, Event::BossAppears { .. })));
     assert_eq!(s.phase, Phase::Fighting, "волна кончилась при живом боссе");
-    assert_eq!(s.boss.as_ref().unwrap().queue.len(), 3, "порядок лучей не виден заранее");
 }
 
 #[test]

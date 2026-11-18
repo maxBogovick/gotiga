@@ -144,7 +144,14 @@
 
   /** Очко карты тратится на любое открытое улучшение (иначе — одно из трёх предложенных). */
   const pickAny = $derived(!!catalog?.pickAny);
-  const openNow = $derived(open(slot));
+  /** Список даёт движок, а он не реактивен: пересчитывать при смене карты, взятых улучшений, очков и уровня. */
+  const openNow = $derived.by(() => {
+    void ups.length;
+    void f?.points;
+    void f?.card.level;
+    void game.freePoints;
+    return open(slot);
+  });
   const freeOpen = $derived(game.freePoints ? openNow : []);
   const pointOpen = $derived(pickAny && f && f.points > 0 ? openNow : []);
   const offer = $derived(f && f.points > 0 && !pickAny ? (f.menu ?? []) : []);

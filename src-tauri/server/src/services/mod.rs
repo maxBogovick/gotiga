@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 mod ask;
 mod defence;
+mod defence_coop;
 mod defence_protocol;
 mod digest;
 mod site_search;
@@ -34,10 +35,14 @@ pub use translations_parts::{SectionImport, SectionMissing, TranslationSectionCo
 pub use translations::{MissingTranslations, TranslationImport, TranslationImportReport};
 pub use insights::{BattleReport, BehaviourReport, HealthReport, PipelineHealth};
 pub use jobs::JobStatus;
+pub use defence_coop::{CoopCardRequest, CoopCreateRequest, CoopCreated, CoopJoinRequest, CoopNameRequest, CoopSeatRequest};
 pub use defence_protocol::{BATCH_MAX_FOR_TESTS, ProtocolBatchRequest, ProtocolBotRunRequest, ProtocolOneByOneDto, ProtocolRecordsDto, ProtocolRecordsQuery, ProtocolReportDto, ProtocolRunDto};
 
 #[derive(Clone)]
 pub struct AppService {
+    /// «Оборона работы» вместе: партии в памяти (`coop.rs`) и очередь их итогов для наград.
+    coop: crate::coop::Hub,
+    coop_reports: Arc<Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<crate::coop::CoopEvent>>>>,
     repo: Repository,
     config: Config,
     /// Offline IP → country/city resolver (best-effort; may be a no-op).
@@ -114,6 +119,7 @@ const FAVORITE_TIERS_TTL: Duration = Duration::from_secs(60);
 
 impl AppService {
     pub fn new(repo: Repository, config: Config) -> Self {
+        let (coop_tx, coop_rx) = tokio::sync::mpsc::unbounded_channel();
         let geoip = Arc::new(crate::geo::GeoIp::open(config.geoip_db_path.as_deref()));
         let analytics = crate::analytics::AnalyticsRuntime::new(repo.clone());
         let http_client = Client::builder()
@@ -165,6 +171,10 @@ impl AppService {
             site_index: Arc::new(tokio::sync::RwLock::new(None)),
             site_lexical: Arc::new(tokio::sync::RwLock::new(None)),
             nav_seal_cache: Arc::new(Mutex::new(None)),
+            coop: crate::coop::Hub::new(20, move |event| {
+                let _ = coop_tx.send(event);
+            }),
+            coop_reports: Arc::new(Mutex::new(Some(coop_rx))),
         }
     }
 

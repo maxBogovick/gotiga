@@ -2705,6 +2705,8 @@ export const ruAdmin: Record<AdminTranslationKey, string> = {
   adminDefenceProtocolOnText: 'партии, начатые при включённой настройке, записываются и проверяются (хранятся 14 дней). Включайте для себя: протокол заполняет базу.',
   adminDefenceHardOpenLabel: 'Хард открыт сразу',
   adminDefenceHardOpenText: 'хард можно выбрать на любой работе, не защищая её сначала на спокойном режиме. Гостю он по-прежнему закрыт.',
+  adminDefenceCoopOnLabel: 'Вместе',
+  adminDefenceCoopOnText: 'игроки могут создавать совместные партии и входить в них (до трёх игроков). По умолчанию выключено.',
   adminDefenceField_protocol: 'Протокол боя',
   adminDefenceProtocolRuns: 'Партии',
   adminDefenceProtocolRefresh: 'Обновить',

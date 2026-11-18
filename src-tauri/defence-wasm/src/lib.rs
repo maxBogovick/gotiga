@@ -230,6 +230,16 @@ pub extern "C" fn can_place(cx: i32, cy: i32) -> i32 {
     GAME.with_borrow(|g| g.state.as_ref().is_some_and(|s| defence_core::can_place(s, cx, cy)) as i32)
 }
 
+/// Урон оружия для карты `slot`: за удар, ударов за выстрел, шагов между выстрелами, в секунду (`weapons::numbers`).
+#[unsafe(no_mangle)]
+pub extern "C" fn weapon_numbers_json(slot: u32) -> usize {
+    GAME.with_borrow_mut(|g| {
+        let numbers = g.state.as_ref().map(|s| defence_core::weapons::numbers(s, slot as u8)).unwrap_or_default();
+        let text = serde_json::to_string(&numbers).unwrap_or_else(|_| "{}".to_owned());
+        write_out(g, text)
+    })
+}
+
 /// Сколько пыли даст продажа оружия `index` у карты `slot` (только для показа цены на кнопке).
 #[unsafe(no_mangle)]
 pub extern "C" fn weapon_value(slot: u32, index: u32) -> i32 {

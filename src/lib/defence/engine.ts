@@ -4,7 +4,7 @@
 // `types.ts`.
 
 import wasmUrl from './defence.wasm?url';
-import type { DefenceCommand, DefenceEvent, DefenceState, DefenceWaveLog, Group, Catalog, Item, Material, Up } from './types';
+import type { DefenceCommand, DefenceEvent, DefenceState, DefenceWaveLog, Group, Catalog, CardWeaponNumbers, Item, Material, Up } from './types';
 
 export * from './types';
 
@@ -77,6 +77,7 @@ interface Exports {
   catalog_json(): number;
   can_place(cx: number, cy: number): number;
   weapon_value(slot: number, index: number): number;
+  weapon_numbers_json(slot: number): number;
   upgrades_open_json(slot: number): number;
   preview_json(wave: number): number;
   out_ptr(): number;
@@ -113,6 +114,8 @@ export interface Engine {
   canPlace(cx: number, cy: number): boolean;
   /** Сколько пыли даст продажа оружия из слота карты (для кнопки «Продать»). */
   weaponValue(slot: number, index: number): number;
+  /** Урон оружия для карты: у предложений «Магазина» и у оружия в слотах (`weapons::numbers`). */
+  weaponNumbers(slot: number): CardWeaponNumbers;
   /** Улучшения версии 3, которые карта может взять сейчас (для свободного очка). */
   upgradesOpen(slot: number): Up[];
   preview(wave: number): Group[];
@@ -163,6 +166,7 @@ export function loadEngine(): Promise<Engine> {
       },
       canPlace: (cx, cy) => x.can_place(cx, cy) === 1,
       weaponValue: (slot, index) => x.weapon_value(slot, index),
+      weaponNumbers: (slot) => read(x.weapon_numbers_json(slot)),
       upgradesOpen: (slot) => read(x.upgrades_open_json(slot)),
       preview: (wave) => read(x.preview_json(wave)),
     };

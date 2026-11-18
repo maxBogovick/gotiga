@@ -18,7 +18,12 @@ const BEAM_STAND: i32 = 2200;
 
 /// Ввод бота на этот шаг.
 pub fn input(s: &State) -> Input {
-    let Some(f) = s.squad.get(s.control as usize) else { return Input::default() };
+    input_for(s, s.control as usize)
+}
+
+/// Ввод бота для карты `c` (в совместной партии — по одному на место).
+pub fn input_for(s: &State, c: usize) -> Input {
+    let Some(f) = s.squad.get(c) else { return Input::default() };
     let beam = s.pests.iter().find(|p| p.kind == PestKind::Sunbeam);
     // Луч босса, которого пока никто не отражает; ближайший к работе первым.
     let fire_beam = s
@@ -212,10 +217,27 @@ fn up_liking(profile: Profile, u: crate::upgrades::Up, ups: &[crate::upgrades::U
     }
 }
 
+/// Пыль на руках: у одиночной партии общая, у совместной — сумма мест.
+fn total_dust(s: &State) -> i32 {
+    if s.players.is_empty() { s.dust } else { s.players.iter().map(|e| e.dust).sum() }
+}
+
+fn total_earned(s: &State) -> i32 {
+    if s.players.is_empty() { s.dust_earned } else { s.players.iter().map(|e| e.dust_earned).sum() }
+}
+
+/// Карта `slot` своя для бота? Вне совместной партии все карты свои; в ней — только карта места,
+/// чья экономика подставлена.
+fn own(s: &State, slot: usize) -> bool {
+    s.seat.is_none_or(|k| usize::from(k) == slot)
+}
+
 /// Улучшения: выбрать из предложения каждой карты, потом свободные очки.
 fn spend_menu(mut s: State, profile: Profile, rec: &mut Option<&mut protocol::Recorder>) -> State {
     let mut pick = s.seed ^ 0x3C3C_C3C3_u64;
-    for slot in 0..s.squad.len() as u8 {
+    let seat = s.seat;
+    let mine = |k: u8| seat.is_none_or(|q| q == k);
+    for slot in (0..s.squad.len() as u8).filter(|&k| mine(k)) {
         while s.squad[slot as usize].points > 0 && !s.squad[slot as usize].menu.is_empty() {
             let f = &s.squad[slot as usize];
             let index = match profile {
@@ -234,7 +256,7 @@ fn spend_menu(mut s: State, profile: Profile, rec: &mut Option<&mut protocol::Re
     while s.free_points > 0 && guard < 9 {
         guard += 1;
         let mut best: Option<(i32, u8, crate::upgrades::Up)> = None;
-        for slot in 0..s.squad.len() as u8 {
+        for slot in (0..s.squad.len() as u8).filter(|&k| mine(k)) {
             for u in crate::upgrades_open(&s, slot as usize) {
                 let score = match profile {
                     Profile::Random => (rng::next(&mut pick) % 100) as i32,
@@ -258,6 +280,29 @@ fn spend_menu(mut s: State, profile: Profile, rec: &mut Option<&mut protocol::Re
 /// и лампа у работы, починка и лечение, когда плохо, затем покупки по порядку.
 pub fn between(s: State) -> State {
     between_with(s, Profile::Rotate)
+}
+
+/// Между волнами совместной партии: каждое место играет бота на своей экономике и со своей картой.
+/// Вне совместной партии — то же, что `between_with`.
+pub fn between_coop(mut s: State, profile: Profile) -> State {
+    if s.players.is_empty() {
+        return between_with(s, profile);
+    }
+    for k in 0..s.players.len() {
+        s = coop::run_seat(s, k, |s| between_inner(s, profile, &mut None));
+    }
+    s
+}
+
+/// То же, что `between_coop`, но каждая команда пишется в протокол.
+pub fn between_coop_recorded(mut s: State, profile: Profile, rec: &mut protocol::Recorder) -> State {
+    if s.players.is_empty() {
+        return between_recorded(s, profile, rec);
+    }
+    for k in 0..s.players.len() {
+        s = coop::run_seat(s, k, |s| between_inner(s, profile, &mut Some(&mut *rec)));
+    }
+    s
 }
 
 /// То же с выбором, как тратить очки улучшений.
@@ -353,7 +398,7 @@ fn between_inner(mut s: State, profile: Profile, rec: &mut Option<&mut protocol:
     if s.work.hp * 2 < s.work.max_hp || s.work.fire > 0 {
         s = recorded(&s, Command::Repair, rec).map_or(s, |r| r.0);
     }
-    if s.squad.iter().any(|f| f.fallen || f.hp * 2 < f.max_hp) {
+    if s.squad.iter().enumerate().any(|(i, f)| own(&s, i) && (f.fallen || f.hp * 2 < f.max_hp)) {
         s = recorded(&s, Command::Heal, rec).map_or(s, |r| r.0);
     }
     // Оружие: только герою (бот не переключает карты), по ситуации следующей волны, ступени и цене.
@@ -422,15 +467,20 @@ pub fn run_with(setup: &Setup, profile: Profile) -> Report {
     loop {
         match s.phase {
             Phase::Ready => {
-                let before = s.dust;
-                s = between_with(s, profile);
-                spent = (before - s.dust).max(0);
-                earned_at = s.dust_earned;
+                let before = total_dust(&s);
+                s = between_coop(s, profile);
+                spent = (before - total_dust(&s)).max(0);
+                earned_at = total_earned(&s);
                 s = begin_wave(s).0;
             }
             Phase::Fighting => {
-                let i = input(&s);
-                let (next, ev) = step(s, &i);
+                let (next, ev) = if s.players.is_empty() {
+                    let i = input(&s);
+                    step(s, &i)
+                } else {
+                    let inputs: Vec<Input> = (0..s.squad.len()).map(|k| input_for(&s, k)).collect();
+                    step_coop(s, &inputs)
+                };
                 for e in &ev {
                     match e {
                         Event::Hit { by, to: Who::Work, amount, .. } => {
@@ -462,9 +512,9 @@ pub fn run_with(setup: &Setup, profile: Profile) -> Report {
                                 boss_seconds: boss_at.map_or(0, |t| (next.tick - t) / STEPS_PER_SECOND),
                                 reflections,
                                 fire_peak,
-                                dust_earned: next.dust_earned - earned_at,
+                                dust_earned: total_earned(&next) - earned_at,
                                 dust_spent: spent,
-                                dust_left: next.dust,
+                                dust_left: total_dust(&next),
                             });
                             (boss_at, reflections, fire_peak) = (None, 0, 0);
                         }
