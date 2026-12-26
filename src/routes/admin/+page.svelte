@@ -53,6 +53,7 @@
     import TranslationsPanel from '$lib/components/admin/TranslationsPanel.svelte';
     import ShowingRoomsPanel from '$lib/components/admin/ShowingRoomsPanel.svelte';
     import ReadinessPanel from '$lib/components/admin/ReadinessPanel.svelte';
+    import PostcardPanel from '$lib/components/admin/PostcardPanel.svelte';
     import { adminReadiness, workGapText, workGapHint } from '$lib/stores/admin-readiness.svelte';
     import LangSwitcher from '$lib/components/LangSwitcher.svelte';
 
@@ -130,6 +131,7 @@
                 ['captions',  'adminTabCaptions'],
                 ['translations', 'adminTabTranslations'],
                 ['media',     'adminTabMedia'],
+                ['postcards', 'adminTabPostcards'],
                 ['rooms',     'adminTabShowingRooms'],
                 ['showings',  'adminTabShowings'],
             ],
@@ -1089,6 +1091,8 @@
             <div in:fade class="h-full">
                 <MediaLibrary onEditFigurine={(id) => { activeTab = 'registry'; editFigurine(id); }} />
             </div>
+        {:else if activeTab === 'postcards'}
+            <div in:fade class="h-full overflow-hidden"><PostcardPanel /></div>
         {:else if activeTab === 'author'}
             <div in:fade class="h-full flex flex-col">
                 <!-- Sub-tabs for author section -->

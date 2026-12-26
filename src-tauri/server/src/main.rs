@@ -64,9 +64,15 @@ async fn main() -> anyhow::Result<()> {
         .expect("Failed to connect to Postgres");
 
     // 4. Run Migrations (runtime path — picks up new .sql files without recompilation)
-    sqlx::migrate::Migrator::new(std::path::Path::new("./migrations"))
+    // MIGRATIONS_IGNORE_MISSING=1 — local only: one database shared by branches whose
+    // migration folders differ. Never set in production, where the check must stay strict.
+    let mut migrator = sqlx::migrate::Migrator::new(std::path::Path::new("./migrations"))
         .await
-        .expect("Failed to load migrations")
+        .expect("Failed to load migrations");
+    if dotenvy::var("MIGRATIONS_IGNORE_MISSING").is_ok_and(|v| v == "1") {
+        migrator.set_ignore_missing(true);
+    }
+    migrator
         .run(&pool)
         .await
         .expect("Failed to run migrations");
